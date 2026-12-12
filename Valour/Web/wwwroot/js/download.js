@@ -100,23 +100,10 @@
 
         const currentPlatform = detectPlatform();
         const options = picker.querySelectorAll('[data-platform-option]');
-        const note = document.querySelector('[data-platform-note]');
-        const notes = {
-            windows: 'Recommended for Windows. Also on macOS, Linux, Android and in the browser.',
-            mac: 'Recommended for macOS 14 or later. Also on Windows, Linux, Android and in the browser.',
-            linux: 'Recommended for Linux, as a Flatpak. Also on Windows, macOS, Android and in the browser.',
-            android: 'Recommended for Android, from Google Play. Also on Windows, macOS, Linux and in the browser.',
-            web: 'Works in any modern browser. Apps for Windows, macOS and Linux, and for Android on Google Play.'
-        };
-
         options.forEach((option) => {
             const isCurrent = option.getAttribute('data-platform-option') === currentPlatform;
-            option.classList.toggle('is-hidden', !isCurrent);
+            option.hidden = !isCurrent;
         });
-
-        if (note) {
-            note.textContent = notes[currentPlatform];
-        }
     }
 
     document.addEventListener('DOMContentLoaded', function () {

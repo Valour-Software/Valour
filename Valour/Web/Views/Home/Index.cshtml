@@ -1,57 +1,26 @@
 ﻿@{
-    ViewData["Title"] = "Valour: The Encrypted, Open-Source Discord Alternative";
-    ViewData["Description"] = "Chat, voice, threads and wikis for your community. Messages are end-to-end encrypted, with no ads and no ID checks. Import your Discord server in minutes.";
-    ViewData["Keywords"] = "Discord alternative, encrypted Discord alternative, open source Discord alternative, Discord alternative without ID verification, end-to-end encrypted community chat, self-hosted chat, community platform, voice chat";
+    ViewData["Title"] = "Valour | Encrypted Community Chat You Can Self-Host";
+    ViewData["Description"] = "Valour is a free, open-source chat app with end-to-end encrypted messages, voice calls and screen sharing. Self-host your community or use our servers.";
+    ViewData["Keywords"] = "encrypted community chat, self-hosted chat, open source chat, private group chat, voice channels, screen sharing, federated chat";
     ViewData["main-class"] = "home";
     ViewData["HeaderOverlay"] = true;
 
-    // Canis Victor: stars placed on Victor's own outline (head, visor, eyes and
-    // bowtie), in the coordinate space of his artwork. Matches the sign-in page.
-    var stars = new Dictionary<char, (int X, int Y, double Size)>
+    var channels = new[]
     {
-        ['A'] = (292, 72, 3.2), ['B'] = (190, 130, 2.4), ['C'] = (129, 273, 2.4), ['D'] = (170, 352, 2.4),
-        ['E'] = (256, 367, 2.4), ['F'] = (292, 178, 2.4), ['G'] = (401, 160, 2.4), ['H'] = (446, 178, 3.2),
-        ['I'] = (424, 262, 2.4), ['J'] = (305, 352, 2.4), ['K'] = (211, 200, 3.6), ['L'] = (328, 245, 3.6),
-        ['M'] = (140, 412, 2.4), ['N'] = (201, 427, 3.6), ['O'] = (268, 433, 2.4)
-    };
-    var edges = new (char From, char To)[]
-    {
-        ('A', 'B'), ('B', 'C'), ('C', 'D'), ('D', 'E'), ('A', 'F'), ('F', 'G'), ('G', 'H'),
-        ('H', 'I'), ('I', 'J'), ('J', 'E'), ('M', 'N'), ('N', 'O'), ('E', 'N')
-    };
-
-    var features = new (string Icon, string Title, string Text)[]
-    {
-        ("bi-chat-left-text", "Chat", "Channels, direct messages and group chats, with replies, reactions, spoilers and link previews. Keep several conversations open side by side."),
-        ("bi-camera-video", "Voice and video", "Voice and video channels to hang out in, and calls with friends or groups of up to 25, with screen sharing."),
-        ("bi-shield-check", "Roles and moderation", "Roles with detailed permissions, automod, bans, reports and an audit log, so moderators have what they need."),
-        ("bi-chat-square-text", "Threads", "A feed of posts sorted by hot, new and top, for discussions that should not scroll away."),
-        ("bi-journal-text", "Wikis", "Pages with revision history and search, for rules, guides and everything your community keeps explaining."),
-        ("bi-calendar-event", "Events", "A shared calendar with RSVPs and reminders, so people know when game night starts."),
-        ("bi-robot", "Bots and integrations", "Bots, incoming webhooks and interactive embeds with buttons, forms and live updates."),
-        ("bi-palette", "Themes", "Restyle Valour with the theme editor or your own CSS, and share your themes with others.")
-    };
-
-    var switchSteps = new (string Title, string Text)[]
-    {
-        ("Sign in with Discord", "Create your account with your Discord login, or with an email address. There is nothing to verify beyond your email."),
-        ("Import your server", "Save your Discord server as a template and paste its link into Valour. Channels, categories, roles and permissions come across."),
-        ("Invite your members", "Share an invite link. Members can sign in with Discord too, so joining takes a few seconds.")
-    };
-
-    var extras = new (string Icon, string Title, string Text)[]
-    {
-        ("bi-search", "Found on the web", "Public threads and wikis get their own pages that search engines index, so people can find your community from a search, not only from an invite."),
-        ("bi-houses", "Villages", "Give your planet a small 2D world. Members walk around, talk with voice that fades with distance, and step into buildings that open channels."),
-        ("bi-hdd-network", "Your own infrastructure", "Store your planet's uploads in your own storage and run its calls on your own voice server, or run all of Valour yourself with Docker.")
-    };
-
-    var principles = new (string Title, string Text, string LinkText, string LinkUrl)[]
-    {
-        ("Encrypted end to end", "Messages in direct chats, group chats and planet channels are encrypted on your devices before they are sent. Threads and wikis are public on purpose.", "How encryption works", "https://github.com/Valour-Software/Valour/blob/main/Docs/EndToEndEncryption.md"),
-        ("No ID checks", "Sign up with an email, Google or Discord. We never ask for a phone number, a government ID or a face scan.", "Why we paused Texas sign-ups", "/texas/"),
-        ("Open source", "The client and server are published under the AGPL. Read the code, send a fix, or run your own instance.", "Source on GitHub", "https://github.com/Valour-Software/Valour"),
-        ("No ads, nothing to sell", "Valour is free. Optional Stargazer subscriptions from $4.99 a month pay for the servers, not advertisers or data brokers.", "Privacy Policy", "/privacy/")
+        (Name: "Tournament", Topic: "Finals · Orbit vs Eclipse", Icon: 0, Messages: new[]
+        {
+            ("Mira", 0, "8:41 PM", "Orbit takes the fourth round!"),
+            ("Sol", 1, "8:42 PM", "wait, so we’re tied?"),
+            ("Mira", 0, "8:42 PM", "2–2. We’re going to game five!"),
+            ("Sol", 1, "8:43 PM", "first time we’ve ever made finals")
+        }),
+        (Name: "Team Orbit", Topic: "Team chat", Icon: 1, Messages: new[]
+        {
+            ("Nova", 4, "8:41 PM", "everyone back in voice?"),
+            ("Kai", 2, "8:42 PM", "same plan as last round?"),
+            ("Nova", 4, "8:43 PM", "yeah, I’ll share my screen"),
+            ("Sol", 1, "8:43 PM", "give me a sec my cat is on the keyboard")
+        })
     };
 
     var appJsonLd = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -62,7 +31,7 @@
         ["url"] = "https://valour.gg",
         ["applicationCategory"] = "CommunicationApplication",
         ["operatingSystem"] = "Web, Windows, macOS, Linux, Android",
-        ["description"] = "An open-source community platform with end-to-end encrypted chat, voice and video, threads, wikis and events.",
+        ["description"] = "Open-source community chat with end-to-end encrypted messages, voice and video calls, screen sharing and optional self-hosting.",
         ["image"] = "https://valour.gg/media/twitter-card.png",
         ["downloadUrl"] = "https://github.com/Valour-Software/Valour/releases/latest",
         ["installUrl"] = "https://play.google.com/store/apps/details?id=gg.valour.app",
@@ -75,237 +44,230 @@
     });
 }
 
+@section Head {
+    <link rel="preload" href="/media/valour-sky.webp" as="image" />
+}
+
 @Html.Raw($"<script type=\"application/ld+json\">{appJsonLd}</script>")
 
-<section class="hero">
-    <div class="hero-sky" aria-hidden="true">
-        <canvas class="sky-layer" data-eager data-sky='{"seed":"valour","palette":"valour","intensity":1.3,"scale":2.6,"spread":0.4,"focusX":0.72,"focusY":0.35,"narrow":{"focusX":0.6,"focusY":0.3,"spread":0.5}}'></canvas>
-        <canvas class="sky-layer" data-eager data-planet='{"seed":"valour-home","kind":"terra","plain":true,"radius":0.5,"centerX":0.8,"centerY":1.19,"lights":1.4,"light":[0.12,-0.38,-0.92],"narrow":{"radius":0.62,"centerX":0.62,"centerY":1.3}}'></canvas>
-        <div class="constellation">
-            <span class="sky-caption">canis victor · the good boy</span>
-            <svg viewBox="100 40 380 420">
-                @foreach (var (from, to) in edges)
-                {
-                    <line x1="@stars[from].X" y1="@stars[from].Y" x2="@stars[to].X" y2="@stars[to].Y" />
-                }
-                @foreach (var star in stars.Values)
-                {
-                    <circle class="halo" cx="@star.X" cy="@star.Y" r="@(star.Size * 4)" />
-                    <circle cx="@star.X" cy="@star.Y" r="@star.Size" />
-                }
-            </svg>
-        </div>
-        <div class="hero-victor">
-            <img src="/media/victor/victor-astronaut.svg" alt="" width="170" height="170" draggable="false" />
-            <span class="sky-caption">victor · out for a spacewalk</span>
-        </div>
+<div class="voyage">
+    <div class="space" aria-hidden="true">
+        <div class="nebula"></div>
+        <canvas class="stars"></canvas>
+        <canvas class="globe"></canvas>
     </div>
-
-    <div class="container hero-inner">
-        <div class="hero-copy">
-            <p class="hero-eyebrow">The encrypted, open-source Discord alternative</p>
-            <h1 class="hero-title"><span>Communities you can see.</span> <em>Conversations only you can read.</em></h1>
-            <p class="hero-lede">Chat, voice, threads and wikis for your community, with every message encrypted end to end. No ads, no ID checks, and your Discord server comes with you.</p>
+    <section class="hero">
+        <div class="hero-inner">
+            <h1>Valour<span class="spacewalk"><img class="astronaut" src="/media/victor/victor-astronaut.svg" alt="" draggable="false" /></span></h1>
+            <p>Free, encrypted community chat.<br />Use our servers or run your own.</p>
             <div class="hero-actions" data-download-picker>
                 <a class="btn btn-primary btn-lg" href="https://app.valour.gg">Open Valour <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-                <a class="btn btn-secondary btn-lg"
+                <a class="get-app"
                    href="https://github.com/Valour-Software/Valour/releases/latest/download/ValourLauncher.exe"
                    data-download="windows"
-                   data-platform-option="windows">
+                   hidden data-platform-option="windows">
                     <i class="bi bi-windows" aria-hidden="true"></i> Download for Windows
                 </a>
-                <a class="btn btn-secondary btn-lg"
+                <a class="get-app"
                    href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-macos.dmg"
                    data-download="mac"
-                   data-platform-option="mac">
+                   hidden data-platform-option="mac">
                     <i class="bi bi-apple" aria-hidden="true"></i> Download for Mac
                 </a>
-                <a class="btn btn-secondary btn-lg"
+                <a class="get-app"
                    href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-linux-x86_64.flatpak"
                    data-download="linux"
-                   data-platform-option="linux">
+                   hidden data-platform-option="linux">
                     <i class="bi bi-pc-display" aria-hidden="true"></i> Download for Linux
                 </a>
-                <a class="btn btn-secondary btn-lg"
+                <a class="get-app"
                    href="https://play.google.com/store/apps/details?id=gg.valour.app"
-                   data-platform-option="android">
+                   hidden data-platform-option="android">
                     <i class="bi bi-google-play" aria-hidden="true"></i> Get it on Google Play
                 </a>
-                <a class="btn btn-secondary btn-lg" href="#download" data-platform-option="web">
+                <a class="get-app" href="#download" data-platform-option="web">
                     <i class="bi bi-download" aria-hidden="true"></i> All downloads
                 </a>
             </div>
-            <p class="hero-note" data-platform-note>Works in any modern browser. Apps for Windows, macOS and Linux, and for Android on Google Play.</p>
         </div>
-    </div>
-</section>
+        <div class="container flight">
+            <a href="#features">Explore features <i class="bi bi-arrow-down" aria-hidden="true"></i></a>
+            <button hidden data-motion aria-label="Pause motion"><i class="bi bi-pause"></i></button>
+        </div>
+    </section>
 
-<section id="features" class="section">
-    <div class="container">
-        <header class="section-head">
-            <p class="eyebrow">What Valour is</p>
-            <h2>Everything your server does, and a little more.</h2>
-            <p class="section-lede">Communities on Valour are called planets. Each one has channels, roles, voice and video, plus threads, a wiki and a calendar when you want them.</p>
+    <section id="features" class="container world">
+        <header class="letter">
+            <h2>Even we can’t read what you type.</h2>
+            <p>Valour encrypts your messages end to end by default, from one-on-one DMs to your busiest community channels.</p>
+            <p><a href="https://github.com/Valour-Software/Valour/blob/main/Docs/EndToEndEncryption.md">How encryption works <i class="bi bi-arrow-right" aria-hidden="true"></i></a></p>
         </header>
+        <div class="world-view" aria-hidden="true"></div>
+    </section>
+</div>
 
-        <figure class="product-shot">
-            <img src="/media/screens/valour-desktop.webp" alt="A Valour planet open on the desktop, with the channel list on the left and a conversation in the main window" width="1440" height="900" loading="lazy" />
-        </figure>
+<section id="hosting" class="container story hosting">
+    <div class="network sky-scene" aria-hidden="true">
+        <svg viewBox="0 0 600 500">
+            <path d="M110 128 Q315 5 475 162 T198 402 Q20 335 110 128Z" />
+            <path d="M110 128 Q246 119 292 258 Q364 325 475 162 M292 258 Q309 357 198 402" />
+            <path class="signal" pathLength="100" d="M110 128 Q246 119 292 258 Q364 325 475 162 M292 258 Q309 357 198 402" />
+        </svg>
+        <canvas class="satellite" data-planet='{"seed":"87","radius":0.26}'></canvas>
+        <canvas class="satellite" data-planet='{"seed":"65","plain":true,"kind":"terra","radius":0.41}'></canvas>
+        <canvas class="satellite" data-planet='{"seed":"15","plain":true,"kind":"desert","radius":0.4}'></canvas>
+        <img class="hub" src="/media/logo/logo-256.png" width="72" height="72" alt="" loading="lazy" />
+    </div>
+    <div class="letter">
+        <h2>Self-host without starting over.</h2>
+        <p>Move your community to your own domain whenever you’re ready. Everyone keeps their Valour account.</p>
+        <dl>
+            <dt><i class="bi bi-globe2" aria-hidden="true"></i> Let us host</dt>
+            <dd>Invite friends straight from your browser. No ads, no ID checks.</dd>
+            <dt><i class="bi bi-hdd-network" aria-hidden="true"></i> Choose what you host</dt>
+            <dd>Bring your own storage, run voice and video calls, or <a href="https://github.com/Valour-Software/Valour/blob/main/Docs/Federation.md">host your entire community</a>.</dd>
+            <dt><i class="bi bi-code-slash" aria-hidden="true"></i> Go independent</dt>
+            <dd>Valour is <a href="https://github.com/Valour-Software/Valour">open source</a>. You can <a href="https://github.com/Valour-Software/Valour#self-hosting">run a separate network</a> with your own accounts and rules.</dd>
+        </dl>
+    </div>
+</section>
 
-        <div class="feature-grid four">
-            @foreach (var feature in features)
+<section id="more" class="container split-story">
+    <header class="letter centered">
+        <h2>Two channels, side by side.</h2>
+        <p>Follow the tournament while you plan your next move in team chat. Split your desktop window across communities, even while you’re in a call.</p>
+    </header>
+    <div class="chat-sample" data-nosnippet role="group" aria-label="Local chat demo">
+        <div class="demo-picker" hidden>
+            @foreach (var channel in channels)
             {
-                <div class="feature">
-                    <i class="bi @feature.Icon" aria-hidden="true"></i>
-                    <h3>@feature.Title</h3>
-                    <p>@feature.Text</p>
+                <button type="button" aria-pressed="@(channel.Icon == 0 ? "true" : "false")">
+                    <img src="/media/avatars/icon-@(channel.Icon).webp" alt="" />@channel.Name
+                </button>
+            }
+        </div>
+        @foreach (var channel in channels)
+        {
+            <section class="channel" aria-label="@channel.Name">
+                <div class="demo-tabs">
+                    <h3>
+                        <img src="/media/avatars/icon-@(channel.Icon).webp" alt="" />@channel.Name
+                        <button type="button" class="close-pane" aria-label="Close @channel.Name" hidden><i class="bi bi-x-lg"></i></button>
+                    </h3>
+                    <button type="button" class="restore-pane" aria-label="Restore split view" hidden><i class="bi bi-plus-lg"></i></button>
                 </div>
-            }
+                <div class="demo-topic">
+                    <span>@channel.Topic</span>
+                    <input type="search" placeholder="Search..." aria-label="Search @channel.Name" hidden />
+                    <i class="bi bi-lock-fill" title="End-to-end encrypted channel" aria-hidden="true"></i>
+                    <button type="button" class="toggle-search" aria-label="Search messages" aria-expanded="false" hidden><i class="bi bi-search"></i></button>
+                    <button type="button" class="toggle-members" aria-label="Show members" aria-expanded="false" hidden><i class="bi bi-people"></i></button>
+                </div>
+                <div class="demo-body">
+                    <div class="demo-messages" role="log" aria-label="@channel.Name messages" tabindex="0">
+                        <div class="demo-day">Today</div>
+                        @foreach (var (author, avatar, time, message) in channel.Messages)
+                        {
+                            <div class="chat-line">
+                                <img src="/media/avatars/icon-@(avatar).webp" alt="" />
+                                <strong>@author</strong> <time>(@time)</time>
+                                <p>@message</p>
+                            </div>
+                        }
+                        <p class="no-results" hidden>No matching messages.</p>
+                    </div>
+                    <aside class="demo-members" hidden>
+                        <p class="eyebrow">Members</p>
+                        @foreach (var (author, avatar) in channel.Messages.Select(m => (m.Item1, m.Item2)).Distinct())
+                        {
+                            <div><img src="/media/avatars/icon-@(avatar).webp" alt="" />@author</div>
+                        }
+                        <div><img src="/media/avatars/icon-5.webp" alt="" />You</div>
+                    </aside>
+                </div>
+                <form class="demo-composer" hidden>
+                    <input type="text" placeholder="Discuss in @channel.Name" aria-label="Try a message in @channel.Name" aria-describedby="demo-note" autocomplete="off" maxlength="500" required />
+                    <button type="button" popovertarget="emoji-@channel.Icon" aria-label="Add emoji"><i class="bi bi-emoji-smile"></i></button>
+                    <div class="demo-emoji" id="emoji-@channel.Icon" popover>
+                        @foreach (var emoji in new[] { "🙌", "🚀", "😅", "👀", "💙", "🐾" })
+                        {
+                            <button type="button">@emoji</button>
+                        }
+                    </div>
+                    <button type="submit" aria-label="Send in demo"><i class="bi bi-send-fill"></i></button>
+                </form>
+            </section>
+        }
+        <div class="demo-divider" role="separator" tabindex="0" aria-label="Resize channels" aria-orientation="vertical" aria-valuenow="50" hidden></div>
+    </div>
+    <p id="demo-note" hidden>Try sending a message. It stays in this tab.</p>
+    <a class="desktop-link" href="/media/screens/valour-desktop.webp">View the desktop app <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
+</section>
+
+<section id="open" class="village">
+    <header class="letter centered container">
+        <h2>Walk over and say hi.</h2>
+        <p>Build a village where friends can bump into each other. Walk up to a group to hear them talking. Wander off and their voices fade.</p>
+    </header>
+    <div class="square">
+        <img class="town" src="/media/village-square.png" width="896" height="384" alt="A village square built with Valour’s tiles, with a fountain between two houses" loading="lazy" />
+        <div class="neighbor kai" aria-hidden="true">
+            <span>game night?</span><img src="/media/avatars/icon-2.webp" alt="" /> Kai
         </div>
+        <div class="neighbor mira" aria-hidden="true">
+            <span>meet at the fountain!</span><img src="/media/avatars/icon-0.webp" alt="" /> Mira
+        </div>
+        <div class="traveler" aria-hidden="true"><img src="/media/victor/victor-astronaut.svg" alt="" /> You</div>
+        <input type="range" min="0" max="100" value="31" aria-label="Move Victor across the village" aria-describedby="walk-hint" hidden />
+    </div>
+    <p class="village-caption">
+        <span id="walk-hint" hidden><i class="bi bi-arrow-left-right" aria-hidden="true"></i> Tap a spot or use the arrow keys to move Victor.</span>
+        <a href="https://limezu.itch.io/">Art by LimeZu</a>
+    </p>
+</section>
+
+<section class="container story transfer" id="switch">
+    <div class="letter">
+        <h2>Bring your Discord setup with you.</h2>
+        <p>One template link copies your channels, categories, roles and permissions into Valour. Send friends an invite and they can sign in with Discord.</p>
+        <p><a href="/discord-alternative/">See what transfers and how to switch <i class="bi bi-arrow-right" aria-hidden="true"></i></a></p>
+    </div>
+    <div class="passage sky-scene" aria-hidden="true">
+        <svg viewBox="0 0 600 380">
+            <path d="M48 318 C340 362 236 48 515 68" />
+        </svg>
+        <canvas class="departure" data-planet='{"seed":"16","plain":true,"kind":"rock","radius":0.39}'></canvas>
+        <canvas class="arrival" data-planet='{"seed":"25","radius":0.24}'></canvas>
+        <img class="rocket" src="/media/victor/victor-rocket.svg" alt="" loading="lazy" />
     </div>
 </section>
 
-<section id="switch" class="section">
+<section id="download">
     <div class="container">
-        <div class="planets-head">
-            <header class="section-head">
-                <p class="eyebrow">Moving from Discord</p>
-                <h2>Bring your server over in a few minutes.</h2>
-                <p class="section-lede">Your channels, roles and permissions come with you. Messages and members stay behind, so you start fresh with the same structure.</p>
-            </header>
-            <figure class="planets-victor" aria-hidden="true">
-                <img src="/media/victor/victor-rocket.svg" alt="" width="180" height="180" loading="lazy" draggable="false" />
-                <figcaption class="sky-caption">victor · moving house</figcaption>
-            </figure>
-        </div>
-
-        <ol class="step-grid">
-            @for (var i = 0; i < switchSteps.Length; i++)
-            {
-                <li class="step">
-                    <span class="step-number">0@(i + 1)</span>
-                    <h3>@switchSteps[i].Title</h3>
-                    <p>@switchSteps[i].Text</p>
-                </li>
-            }
-        </ol>
-        <p class="section-links">
-            <a href="/discord-alternative/">Compare Valour and Discord <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-        </p>
-    </div>
-</section>
-
-<section id="more" class="section">
-    <div class="container">
-        <header class="section-head">
-            <p class="eyebrow">Beyond chat</p>
-            <h2>Things your community can't do on Discord.</h2>
+        <header class="letter centered">
+            <h2>Get Valour.</h2>
+            <p>Start in your browser or download the app. Your account works across devices.</p>
         </header>
-        <div class="feature-grid three">
-            @foreach (var extra in extras)
-            {
-                <div class="feature">
-                    <i class="bi @extra.Icon" aria-hidden="true"></i>
-                    <h3>@extra.Title</h3>
-                    <p>@extra.Text</p>
-                </div>
-            }
+        <div class="platforms">
+            <a class="btn btn-primary" href="https://app.valour.gg"><i class="bi bi-globe2" aria-hidden="true"></i> Open Valour</a>
+            <a class="btn btn-secondary" href="https://github.com/Valour-Software/Valour/releases/latest/download/ValourLauncher.exe" data-download="windows"><i class="bi bi-windows" aria-hidden="true"></i> Windows</a>
+            <a class="btn btn-secondary" href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-macos.dmg" data-download="mac"><i class="bi bi-apple" aria-hidden="true"></i> macOS 14+</a>
+            <a class="btn btn-secondary" href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-linux-x86_64.flatpak" data-download="linux"><i class="bi bi-pc-display" aria-hidden="true"></i> Linux</a>
+            <a class="btn btn-secondary" href="https://play.google.com/store/apps/details?id=gg.valour.app"><i class="bi bi-google-play" aria-hidden="true"></i> Google Play</a>
         </div>
-    </div>
-</section>
-
-<section id="open" class="section">
-    <div class="container">
-        <header class="section-head">
-            <p class="eyebrow">How it is run</p>
-            <h2>Private by default, and open to inspection.</h2>
-        </header>
-        <div class="principle-grid">
-            @foreach (var principle in principles)
-            {
-                <div class="principle">
-                    <h3>@principle.Title</h3>
-                    <p>@principle.Text</p>
-                    <a class="principle-link" href="@principle.LinkUrl">@principle.LinkText <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-                </div>
-            }
-        </div>
-    </div>
-</section>
-
-<section id="download" class="section">
-    <div class="container">
-        <div class="download-head">
-            <header class="section-head">
-                <p class="eyebrow">Download</p>
-                <h2>Use Valour anywhere.</h2>
-                <p class="section-lede">One account works in the browser and in the apps. An iOS app is not available yet; the web app works on iPhone and iPad.</p>
-            </header>
-            <figure class="download-victor" aria-hidden="true">
-                <img src="/media/victor/victor-telescope.svg" alt="" width="150" height="150" loading="lazy" draggable="false" />
-            </figure>
-        </div>
-
-        <div class="download-grid">
-            <div class="download-card">
-                <i class="bi bi-globe2" aria-hidden="true"></i>
-                <h3>Web</h3>
-                <p class="download-detail">app.valour.gg</p>
-                <p>Nothing to install. Works in current versions of Chrome, Edge, Firefox and Safari.</p>
-                <a class="btn btn-primary" href="https://app.valour.gg">Open Valour <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-            </div>
-            <div class="download-card">
-                <i class="bi bi-windows" aria-hidden="true"></i>
-                <h3>Windows</h3>
-                <p class="download-detail">ValourLauncher.exe</p>
-                <p>The desktop launcher installs Valour and keeps it up to date.</p>
-                <a class="btn btn-secondary"
-                   href="https://github.com/Valour-Software/Valour/releases/latest/download/ValourLauncher.exe"
-                   data-download="windows">
-                    <i class="bi bi-download" aria-hidden="true"></i> Download for Windows
-                </a>
-            </div>
-            <div class="download-card">
-                <i class="bi bi-apple" aria-hidden="true"></i>
-                <h3>macOS</h3>
-                <p class="download-detail">Valour-macos.dmg · macOS 14+</p>
-                <p>Open the disk image and drag Valour into Applications. Runs on Apple silicon and Intel Macs, and tells you when an update is ready.</p>
-                <a class="btn btn-secondary"
-                   href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-macos.dmg"
-                   data-download="mac">
-                    <i class="bi bi-download" aria-hidden="true"></i> Download for Mac
-                </a>
-            </div>
-            <div class="download-card">
-                <i class="bi bi-pc-display" aria-hidden="true"></i>
-                <h3>Linux</h3>
-                <p class="download-detail">Flatpak · x86_64 and ARM64</p>
-                <p>Install the file with <code>flatpak install --user</code>. The GNOME runtime comes from Flathub. The app does not update itself yet. <a href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-linux-aarch64.flatpak" data-download="linux-aarch64">ARM64 build</a></p>
-                <a class="btn btn-secondary"
-                   href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-linux-x86_64.flatpak"
-                   data-download="linux">
-                    <i class="bi bi-download" aria-hidden="true"></i> Download for Linux
-                </a>
-            </div>
-            <div class="download-card">
-                <i class="bi bi-android2" aria-hidden="true"></i>
-                <h3>Android</h3>
-                <p class="download-detail">Google Play · gg.valour.app</p>
-                <p>Install Valour from Google Play. To install without the store, download the <a href="https://github.com/Valour-Software/Valour/releases/latest/download/gg.valour.app-Signed.apk" data-download="android">signed APK</a>.</p>
-                <a class="btn btn-secondary"
-                   href="https://play.google.com/store/apps/details?id=gg.valour.app">
-                    <i class="bi bi-google-play" aria-hidden="true"></i> Get it on Google Play
-                </a>
-            </div>
-        </div>
-
-        <p class="download-note">
-            Release notes and older versions are on
-            <a href="https://github.com/Valour-Software/Valour/releases">GitHub releases</a>.
+        <p>On iPhone and iPad, open Valour in Safari.</p>
+        <p class="other-builds">
+            <a href="/faq/">Install help</a>
+            <a href="https://github.com/Valour-Software/Valour/releases/latest/download/Valour-linux-aarch64.flatpak" data-download="linux-aarch64">Linux ARM64</a>
+            <a href="https://github.com/Valour-Software/Valour/releases/latest/download/gg.valour.app-Signed.apk" data-download="android">Android APK</a>
+            <a href="https://github.com/Valour-Software/Valour/releases">All releases</a>
         </p>
     </div>
 </section>
 
 @section Scripts {
+    <script type="module" src="/js/voyage.js"></script>
     <script type="module" src="/js/sky.js"></script>
+    <script type="module" src="/js/stories.js"></script>
+    <script type="module" src="/js/channel-demo.js"></script>
 }

@@ -101,6 +101,7 @@
     <meta name="msapplication-TileColor" content="#0a0d12">
     <meta name="theme-color" content="#0a0d12">
     <link rel="preload" href="/css/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+    @await RenderSectionAsync("Head", required: false)
     <link rel="stylesheet" href="/css/bootstrap-icons.css"/>
     <link rel="stylesheet" href="/css/site.css"/>
 </head>
@@ -120,8 +121,16 @@
 
             <nav class="site-nav" id="site-nav" aria-label="Main">
                 <a href="/#features">Features</a>
-                <a href="/#download">Download</a>
-                <a href="/discord-alternative/" aria-current="@(path == "/discord-alternative/" ? "page" : null)">Switch from Discord</a>
+                @if (path == "/")
+                {
+                    <a href="#hosting">Self-hosting</a>
+                    <a href="#download">Download</a>
+                }
+                else
+                {
+                    <a href="/#download">Download</a>
+                    <a href="/discord-alternative/" aria-current="@(path == "/discord-alternative/" ? "page" : null)">Switch from Discord</a>
+                }
                 <a href="/faq/" aria-current="@(path == "/faq/" ? "page" : null)">FAQ</a>
                 <a href="/privacy/" aria-current="@(inPolicies ? "page" : null)">Policies</a>
                 <a href="https://github.com/Valour-Software/Valour">Source</a>

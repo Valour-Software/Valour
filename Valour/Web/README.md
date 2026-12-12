@@ -40,10 +40,31 @@ to it from the app listing, so keep it in step with `UserService.HardDelete`.
 
 ## Skies, planets and fonts
 
-The homepage draws its nebula skies and planets with the same generators the app
-uses. `wwwroot/js/sky/` holds copies of `nebula.js`, `planet.js`, `sky-jobs.js` and
+The homepage uses the Valour nebula palette for `wwwroot/media/valour-sky.webp`.
+`wwwroot/js/voyage.js` projects the star field, the Canis Victor constellation and
+the satellite orbits. Scroll position sets the camera distance and Victor’s
+position. `wwwroot/js/horizon.js` draws the home planet with WebGL 2. The files
+`horizon.webp` and `home-world.webp` provide still views of the same planet when
+WebGL or JavaScript is unavailable. Motion pauses outside the viewport and
+starts disabled for visitors who prefer reduced motion.
+
+Below the opening, `wwwroot/js/stories.js` coordinates the hosting map, sample
+conversations, village and migration route. The chats are fictional.
+`wwwroot/js/channel-demo.js` handles the split view, search and message input.
+Demo messages stay in the current page and disappear on reload.
+
+The village fades text with distance to demonstrate proximity without playing
+audio. Visitors move Victor with a pointer or the arrow keys. The opening
+motion control also applies to these scenes.
+
+The square uses village tiles by [LimeZu](https://limezu.itch.io/). From the
+repository root, run `node Tools/Villages/render-web-square.mjs` with the
+private atlas installed to refresh the scene. Only the composed scene belongs
+in the website. See [Village tilesets](../../Docs/VillageTilesets.md).
+
+`wwwroot/js/sky/` holds copies of `nebula.js`, `planet.js`, `sky-jobs.js` and
 `sky-worker.js` from `Valour/Client/wwwroot/js/`, and `wwwroot/js/sky.js` renders
-every canvas that has a `data-sky` or `data-planet` attribute. The Instrument Sans,
+canvases with the `data-sky` or `data-planet` attribute. The Instrument Sans,
 JetBrains Mono and Bootstrap Icons fonts in `wwwroot/css/fonts/` and the Victor
 illustrations in `wwwroot/media/victor/` are also copies from the client. The site
 is exported as static files, so copy these again after changing the originals.
