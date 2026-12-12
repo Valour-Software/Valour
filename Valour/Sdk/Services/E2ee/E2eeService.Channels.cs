@@ -1237,7 +1237,7 @@ public partial class E2eeService
 
         var secret = ChannelKeySecret.Generate(channel.Id, generation);
         var (entry, record) = ChannelKeyGenerationBuilder.Create(secret, channel.PlanetId ?? 0, _client.Me.Id, Device,
-            reason, indexGeneration, previous, timestamp, terms);
+            reason, indexGeneration, previous, timestamp, terms, PostQuantumWriteEnabled);
 
         // Members receive a new key as soon as it exists, so nobody has to
         // wait for a holder to come online. In very large planets the most

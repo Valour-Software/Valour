@@ -157,8 +157,9 @@ export E2EE_QA_GUEST_PASSWORD='your local guest password'
 node Valour/Tests/Browser/e2ee-device-linking.mjs
 ```
 
-The test checks that the first login sets up encryption and shows the recovery
-code, and that the code can be saved later. It sends a direct message, which
+The test checks that the first login sets up encryption, shows a recovery
+code of the length advertised by the instance's encryption mode, and lets the
+person save it later. It sends a direct message, which
 creates the chat's first key, and checks that the recipient can read it. It then
 signs in on the second session and links it the way a device without a camera
 does: the first session opens Settings, then Encryption, then Link a device, and
@@ -175,8 +176,10 @@ in `E2eeLiveTests` cover.
 It needs two fresh accounts like the device linking test and uses the same
 variables. The recipient reads a direct chat, and the test checks that the app
 kept the chat's content key in IndexedDB. The sender then posts a message with
-bold text and a spoiler. The test delivers a push with that message's envelope
-to the recipient's service worker through the DevTools protocol, and checks
+bold text and a spoiler. Use full Chromium in headless mode for this test.
+The headless shell cannot grant notification permission to the worker.
+The test delivers the original classical envelope or the compact hybrid
+preview to the recipient's service worker through the DevTools protocol and checks
 that the notification shows `lunch at noon? (spoiler)`. Pushes without an
 envelope, or naming another channel, must keep the server's body.
 
@@ -250,6 +253,21 @@ beside the original binary even when the test DLL was copied. For a published
 server, replace the published `appsettings.json` with the private local config
 after every publish and before starting it. Confirm both hosts use the intended
 local data services. `TEST_DB_*` variables alone do not override Redis.
+
+For encryption changes, run the following against a private QA configuration
+with `E2ee:PostQuantumEnabled` set to false and again with it set to true.
+The clients read the instance manifest before login. The hybrid run covers
+migration from a classical login, recovery code replacement, device removal,
+history access and the push size limit. Keep the same data protection key
+when reusing an isolated test database.
+
+```sh
+python3 Tools/Villages/run-local-tests.py --config /private/path/appsettings.json --serial \
+  --filter 'FullyQualifiedName~Valour.Tests.Apis.E2ee|FullyQualifiedName~PlanetPrivacyLiveTests|FullyQualifiedName~NotificationPreviewLiveTests'
+```
+
+Run the [wire contract tests](../../../Docs/ClientCompatibility.md) directly
+from the checkout. They locate the baseline relative to the test assembly.
 
 Real-device microphone/camera/screen-share interoperability remains a separate
 release check. The synthetic local media suite does not substitute for a

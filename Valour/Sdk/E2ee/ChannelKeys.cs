@@ -125,6 +125,12 @@ public sealed class ChannelKeyGenerationRecord
     public byte[] SealPublicKey { get; init; }
 
     /// <summary>
+    /// Optional ML-KEM-768 public key derived from the secret (VCK3). When
+    /// present, server-sealed messages use hybrid X25519 + ML-KEM-768 sealing.
+    /// </summary>
+    public byte[] SealPqPublicKey { get; init; }
+
+    /// <summary>
     /// The generation whose secret derives the search and automod index key.
     /// It changes only on index rotations so automod keeps working when the
     /// content key rotates without a moderator online.
@@ -157,45 +163,65 @@ public sealed class ChannelKeyGenerationRecord
 
     public bool UnlocksPrevious => PreviousWrapped is { Length: > 0 };
 
-    public byte[] Encode() => new E2eeWriter()
-        .WriteMagic("VCK2")
-        .WriteInt64(ChannelId)
-        .WriteInt64(PlanetId)
-        .WriteInt32(Generation)
-        .WriteInt64(CreatorUserId)
-        .WriteString(CreatorDeviceId)
-        .WriteInt64(TimestampMs)
-        .WriteByte((byte)Reason)
-        .WriteFixed(SealPublicKey, E2eeCrypto.KeySize)
-        .WriteInt32(IndexGeneration)
-        .WriteBytes(PreviousWrapped ?? [])
-        .WriteByte((byte)Terms.Policy)
-        .WriteByte(Terms.SharesHistory ? (byte)1 : (byte)0)
-        .WriteInt32(Terms.AccessLogSeq)
-        .ToArray();
+    public byte[] Encode()
+    {
+        var hasPq = SealPqPublicKey is { Length: > 0 };
+        var writer = new E2eeWriter()
+            .WriteMagic(hasPq ? "VCK3" : "VCK2")
+            .WriteInt64(ChannelId)
+            .WriteInt64(PlanetId)
+            .WriteInt32(Generation)
+            .WriteInt64(CreatorUserId)
+            .WriteString(CreatorDeviceId)
+            .WriteInt64(TimestampMs)
+            .WriteByte((byte)Reason)
+            .WriteFixed(SealPublicKey, E2eeCrypto.KeySize);
+        if (hasPq)
+            writer.WriteFixed(SealPqPublicKey, E2eeCrypto.MlKem768PublicKeySize);
+        return writer
+            .WriteInt32(IndexGeneration)
+            .WriteBytes(PreviousWrapped ?? [])
+            .WriteByte((byte)Terms.Policy)
+            .WriteByte(Terms.SharesHistory ? (byte)1 : (byte)0)
+            .WriteInt32(Terms.AccessLogSeq)
+            .ToArray();
+    }
 
     public static ChannelKeyGenerationRecord Decode(byte[] body)
     {
         var reader = new E2eeReader(body);
-        reader.ReadMagic("VCK2");
+        var hasPq = reader.ReadMagicOf("VCK3", "VCK2") == "VCK3";
+        var channelId = reader.ReadInt64();
+        var planetId = reader.ReadInt64();
+        var generation = reader.ReadInt32();
+        var creatorUserId = reader.ReadInt64();
+        var creatorDeviceId = reader.ReadString();
+        var timestampMs = reader.ReadInt64();
+        var reason = (ChannelKeyRotationReason)reader.ReadByte();
+        var sealPublicKey = reader.ReadFixed(E2eeCrypto.KeySize);
+        var sealPqPublicKey = hasPq ? reader.ReadFixed(E2eeCrypto.MlKem768PublicKeySize) : null;
+        var indexGeneration = reader.ReadInt32();
+        var previousWrapped = reader.ReadBytes();
+        var terms = new ChannelKeyTerms((ChannelKeyPolicy)reader.ReadByte(), reader.ReadByte() switch
+        {
+            0 => false,
+            1 => true,
+            _ => throw new E2eeFormatException("Invalid history flag.")
+        }, reader.ReadInt32());
         var record = new ChannelKeyGenerationRecord
         {
-            ChannelId = reader.ReadInt64(),
-            PlanetId = reader.ReadInt64(),
-            Generation = reader.ReadInt32(),
-            CreatorUserId = reader.ReadInt64(),
-            CreatorDeviceId = reader.ReadString(),
-            TimestampMs = reader.ReadInt64(),
-            Reason = (ChannelKeyRotationReason)reader.ReadByte(),
-            SealPublicKey = reader.ReadFixed(E2eeCrypto.KeySize),
-            IndexGeneration = reader.ReadInt32(),
-            PreviousWrapped = reader.ReadBytes(),
-            Terms = new ChannelKeyTerms((ChannelKeyPolicy)reader.ReadByte(), reader.ReadByte() switch
-            {
-                0 => false,
-                1 => true,
-                _ => throw new E2eeFormatException("Invalid history flag.")
-            }, reader.ReadInt32())
+            ChannelId = channelId,
+            PlanetId = planetId,
+            Generation = generation,
+            CreatorUserId = creatorUserId,
+            CreatorDeviceId = creatorDeviceId,
+            TimestampMs = timestampMs,
+            Reason = reason,
+            SealPublicKey = sealPublicKey,
+            SealPqPublicKey = sealPqPublicKey,
+            IndexGeneration = indexGeneration,
+            PreviousWrapped = previousWrapped,
+            Terms = terms
         };
         reader.EnsureEnd();
 
@@ -233,7 +259,7 @@ public sealed class ChannelKeyGenerationRecord
             throw new E2eeVerificationException("Channel key generation was not created by the server.");
 
         var key = getServerPublicKey(record.CreatorDeviceId[ServerDevicePrefix.Length..]);
-        if (key is null || !E2eeCrypto.Verify(key, entry.Body, entry.Signature))
+        if (key is null || !E2eeCrypto.VerifyServerKey(key, entry.Body, entry.Signature))
             throw new E2eeVerificationException("Channel key generation signature is invalid.");
 
         return record;
@@ -264,7 +290,7 @@ public sealed class ChannelKeyGenerationRecord
             throw new E2eeVerificationException("A server-created key must be verified with the server's key.");
 
         var device = creator.GetDeviceAt(record.CreatorDeviceId, record.Timestamp);
-        if (device is null || !E2eeCrypto.Verify(device.SignPublicKey, entry.Body, entry.Signature))
+        if (device is null || !E2eeCrypto.Verify(device.SignPublicKey, device.PqSignPublicKey, entry.Body, entry.Signature))
             throw new E2eeVerificationException("Channel key generation signature is invalid.");
 
         return record;
@@ -283,7 +309,7 @@ public sealed class ChannelKeyGenerationRecord
             throw new E2eeVerificationException("Channel key generation does not match its envelope.");
         if (creator is null || creator.UserId != record.CreatorUserId || record.IsServerCreated ||
             !creator.EverDevices.TryGetValue(record.CreatorDeviceId, out var device) ||
-            !E2eeCrypto.Verify(device.Keys.SignPublicKey, entry.Body, entry.Signature))
+            !E2eeCrypto.Verify(device.Keys.SignPublicKey, device.Keys.PqSignPublicKey, entry.Body, entry.Signature))
             throw new E2eeVerificationException("Channel key generation signature is invalid.");
 
         return record;
@@ -302,6 +328,8 @@ public sealed class ChannelKeySecret
     private byte[] _contentKey;
     private byte[] _sealPrivateKey;
     private byte[] _sealPublicKey;
+    private byte[] _sealPqSeed;
+    private byte[] _sealPqPublicKey;
     private byte[] _indexKey;
 
     public ChannelKeySecret(long channelId, int generation, byte[] secret)
@@ -321,6 +349,12 @@ public sealed class ChannelKeySecret
     public byte[] SealPrivateKey => _sealPrivateKey ??= Derive("seal");
 
     public byte[] SealPublicKey => _sealPublicKey ??= E2eeCrypto.X25519PublicKey(SealPrivateKey);
+
+    public byte[] SealPqSeed => _sealPqSeed ??=
+        E2eeCrypto.Hkdf(Secret, Salt(ChannelId, Generation), "valour-e2ee/channel/seal-pq/v2",
+            E2eeCrypto.MlKem768SeedSize);
+
+    public byte[] SealPqPublicKey => _sealPqPublicKey ??= E2eeCrypto.MlKem768PublicKey(SealPqSeed);
 
     /// <summary>
     /// Key for search and automod terms. Only meaningful for a generation that
@@ -348,7 +382,8 @@ public sealed class ChannelKeySecret
 
     public bool Matches(ChannelKeyGenerationRecord record) =>
         record.ChannelId == ChannelId && record.Generation == Generation &&
-        E2eeCrypto.FixedTimeEquals(record.SealPublicKey, SealPublicKey);
+        E2eeCrypto.FixedTimeEquals(record.SealPublicKey, SealPublicKey) &&
+        (record.SealPqPublicKey is null || E2eeCrypto.FixedTimeEquals(record.SealPqPublicKey, SealPqPublicKey));
 
     // Boxes to members
 
@@ -356,11 +391,13 @@ public sealed class ChannelKeySecret
         $"channel-key|{channelId}|{generation}|{userId}|{userKeyGeneration}";
 
     public byte[] SealTo(long userId, UserPublicKey userKey) =>
-        E2eeCrypto.Seal(userKey.EncryptPublicKey, Secret, BoxContext(ChannelId, Generation, userId, userKey.Generation));
+        E2eeCrypto.Seal(userKey.EncryptPublicKey, userKey.PqEncryptPublicKey, Secret,
+            BoxContext(ChannelId, Generation, userId, userKey.Generation));
 
     public static ChannelKeySecret OpenBox(long channelId, int generation, long userId, UserKeyPair userKey, byte[] box) =>
         new(channelId, generation,
-            E2eeCrypto.Open(userKey.EncryptPrivateKey, box, BoxContext(channelId, generation, userId, userKey.Generation)));
+            E2eeCrypto.Open(userKey.EncryptPrivateKey, userKey.PqEncryptSeed, box,
+                BoxContext(channelId, generation, userId, userKey.Generation)));
 
     // History chain
 
@@ -386,9 +423,9 @@ public static class ChannelKeyGenerationBuilder
     public static (ChannelKeyGenerationEntry Entry, ChannelKeyGenerationRecord Record) Create(
         ChannelKeySecret secret, long planetId, long creatorUserId, DeviceKeyPair creatorDevice,
         ChannelKeyRotationReason reason, int indexGeneration, ChannelKeySecret previousToWrap, long timestampMs,
-        ChannelKeyTerms terms) =>
+        ChannelKeyTerms terms, bool includePostQuantum = true) =>
         Create(secret, planetId, creatorUserId, creatorDevice.DeviceId, creatorDevice.Sign, reason, indexGeneration,
-            previousToWrap, timestampMs, terms);
+            previousToWrap, timestampMs, terms, includePostQuantum);
 
     /// <summary>
     /// Creates a channel's first key on the server, signed with the server's
@@ -396,20 +433,20 @@ public static class ChannelKeyGenerationBuilder
     /// </summary>
     public static (ChannelKeyGenerationEntry Entry, ChannelKeyGenerationRecord Record) CreateByServer(
         ChannelKeySecret secret, long planetId, string serverKeyId, Func<byte[], byte[]> serverSign, long timestampMs,
-        ChannelKeyTerms terms)
+        ChannelKeyTerms terms, bool includePostQuantum = true)
     {
         if (secret.Generation != 1)
             throw new ArgumentException("The server can only create a channel's first key.", nameof(secret));
 
         return Create(secret, planetId, ChannelKeyGenerationRecord.ServerCreatorId,
             ChannelKeyGenerationRecord.ServerDevicePrefix + serverKeyId, serverSign,
-            ChannelKeyRotationReason.ServerSealing, 1, null, timestampMs, terms);
+            ChannelKeyRotationReason.ServerSealing, 1, null, timestampMs, terms, includePostQuantum);
     }
 
     private static (ChannelKeyGenerationEntry Entry, ChannelKeyGenerationRecord Record) Create(
         ChannelKeySecret secret, long planetId, long creatorUserId, string creatorDeviceId, Func<byte[], byte[]> sign,
         ChannelKeyRotationReason reason, int indexGeneration, ChannelKeySecret previousToWrap, long timestampMs,
-        ChannelKeyTerms terms)
+        ChannelKeyTerms terms, bool includePostQuantum)
     {
         var record = new ChannelKeyGenerationRecord
         {
@@ -421,6 +458,7 @@ public static class ChannelKeyGenerationBuilder
             TimestampMs = timestampMs,
             Reason = reason,
             SealPublicKey = secret.SealPublicKey,
+            SealPqPublicKey = includePostQuantum ? secret.SealPqPublicKey : null,
             IndexGeneration = indexGeneration,
             PreviousWrapped = previousToWrap is null ? [] : secret.WrapPrevious(previousToWrap),
             Terms = terms

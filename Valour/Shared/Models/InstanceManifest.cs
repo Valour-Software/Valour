@@ -17,9 +17,12 @@ public class InstanceManifest
     /// The client protocol this build speaks. Raise it when clients and servers
     /// change how they work together, so each side can tell what the other
     /// supports. Protocol 1: every chat message is end-to-end encrypted, and the
-    /// server refuses plain text.
+    /// server refuses plain text. Protocol 2 reads hybrid post-quantum keys,
+    /// signatures and sealed boxes.
     /// </summary>
-    public const int CurrentClientProtocol = 1;
+    public const int CurrentClientProtocol = PostQuantumProtocol;
+
+    public const int PostQuantumProtocol = 2;
 
     /// <summary>
     /// The oldest client protocol this build serves, reported to clients as
@@ -152,4 +155,11 @@ public class InstanceCapabilities
     /// Whether new account registration is open
     /// </summary>
     public bool OpenRegistration { get; set; } = true;
+
+    /// <summary>
+    /// Whether clients should write hybrid post-quantum E2EE keys, logs,
+    /// sealed boxes, and message envelopes. Clients always read both classical
+    /// and post-quantum formats regardless of this flag.
+    /// </summary>
+    public bool PostQuantumE2ee { get; set; }
 }

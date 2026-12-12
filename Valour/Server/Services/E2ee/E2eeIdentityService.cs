@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore.Storage;
 using System.Collections.Concurrent;
+using Valour.Config.Configs;
 using Valour.Sdk.E2ee;
 using Valour.Shared;
 
@@ -20,7 +21,7 @@ public class E2eeIdentityService
     public static readonly TimeSpan LinkSessionLifetime = TimeSpan.FromMinutes(10);
 
     /// <summary>The largest sealed pin set an approving device may send to a new device.</summary>
-    public const int MaxLinkPinsBytes = 2 * 1024 * 1024;
+    public const int MaxLinkPinsBytes = E2eeLimits.MaxLinkPinsBytes;
 
     /// <summary>How long a community node trusts its copy of a key log before asking the hub again.</summary>
     public static readonly TimeSpan ReplicaFreshness = TimeSpan.FromMinutes(1);
@@ -462,7 +463,9 @@ public class E2eeIdentityService
             return TaskResult<UserKeyState>.FromFailure("Key logs are kept by the Valour hub. Change your keys there.");
         if (entry.UserId != userId)
             return TaskResult<UserKeyState>.FromFailure("You can only change your own key log.");
-        if (entry.Body.Length > 16 * 1024)
+        // A hybrid revocation can carry up to 1,000 membership cutoffs
+        // (13 bytes each) alongside both user public keys and a wrapped key.
+        if (entry.Body.Length > 20 * 1024 || entry.Signature.Length > E2eeCrypto.HybridSignatureSize)
             return TaskResult<UserKeyState>.FromFailure("Key log entry is too large.");
 
         await using var keysLock = await LockUserKeysAsync(userId);
@@ -476,6 +479,12 @@ public class E2eeIdentityService
         try
         {
             state = UserKeyLogVerifier.Verify(userId, existing);
+            // A rollout flag must also gate new formats on the write path.
+            // Existing hybrid identities still need to rotate and recover.
+            if (E2eeConfig.Current?.PostQuantumEnabled != true &&
+                state.UserKey?.HasPostQuantum != true && entry.Body.AsSpan().StartsWith("VKL3"u8))
+                return TaskResult<UserKeyState>.FromFailure("Post-quantum key creation is disabled.");
+
             var activeBefore = state.ActiveDevices.Keys.ToHashSet();
             record = UserKeyLogVerifier.Apply(state, entry);
             removedDevices = activeBefore.Where(id => !state.ActiveDevices.ContainsKey(id)).ToHashSet();
@@ -647,13 +656,16 @@ public class E2eeIdentityService
                 return TaskResult.FromFailure("Key box belongs to another user.");
             if (box.Generation != state.UserKey.Generation)
                 return TaskResult.FromFailure("Key boxes must be for the current user key.");
-            if (box.Box is null || box.Box.Length > 1024)
-                return TaskResult.FromFailure("Invalid key box.");
-
-            var isDevice = state.ActiveDevices.ContainsKey(box.RecipientId ?? string.Empty);
-            var isRecovery = state.Recovery is not null && state.Recovery.DeviceId == box.RecipientId;
-            if (!isDevice && !isRecovery)
+            var recipient = state.ActiveDevices.GetValueOrDefault(box.RecipientId ?? string.Empty)?.Keys;
+            if (recipient is null && state.Recovery?.DeviceId == box.RecipientId)
+                recipient = state.Recovery;
+            if (recipient is null)
                 return TaskResult.FromFailure("Key boxes can only be sealed to active devices or the recovery key.");
+
+            // During migration a hybrid user key may still go to a classical device.
+            if (!E2eeCrypto.IsKeyBox(box.Box, recipient.HasPostQuantum,
+                    UserKeyPair.SerializedSize(state.UserKey.HasPostQuantum)))
+                return TaskResult.FromFailure("Invalid key box.");
         }
 
         return TaskResult.SuccessResult;
@@ -817,7 +829,9 @@ public class E2eeIdentityService
 
         if (record.Type != UserKeyLogEntryType.AddDevice || record.Device.Keys.DeviceId != session.DeviceId ||
             !record.Device.Keys.SignPublicKey.SequenceEqual(session.DeviceSignPublicKey) ||
-            !record.Device.Keys.EncryptPublicKey.SequenceEqual(session.DeviceEncryptPublicKey))
+            !record.Device.Keys.EncryptPublicKey.SequenceEqual(session.DeviceEncryptPublicKey) ||
+            !NullableBytesEqual(record.Device.Keys.PqSignPublicKey, session.DevicePqSignPublicKey) ||
+            !NullableBytesEqual(record.Device.Keys.PqEncryptPublicKey, session.DevicePqEncryptPublicKey))
             return TaskResult<DeviceLinkSessionDto>.FromFailure("The approval does not match this device.");
         if (request.Box.RecipientId != session.DeviceId)
             return TaskResult<DeviceLinkSessionDto>.FromFailure("The key box is not for this device.");
@@ -895,11 +909,17 @@ public class E2eeIdentityService
         }
     }
 
+    private static bool NullableBytesEqual(byte[] a, byte[] b) =>
+        (a is null || a.Length == 0) && (b is null || b.Length == 0) ||
+        (a is not null && b is not null && a.SequenceEqual(b));
+
     private static void ApplyDevice(Valour.Database.E2eeDeviceLinkSession session, DeviceDescriptorDto device)
     {
         session.DeviceId = device.DeviceId;
         session.DeviceSignPublicKey = device.SignPublicKey;
         session.DeviceEncryptPublicKey = device.EncryptPublicKey;
+        session.DevicePqSignPublicKey = device.PqSignPublicKey;
+        session.DevicePqEncryptPublicKey = device.PqEncryptPublicKey;
         session.DeviceName = device.Name;
         session.DeviceJoinProof = device.JoinProof;
     }
@@ -941,6 +961,8 @@ public class E2eeIdentityService
                     DeviceId = session.DeviceId,
                     SignPublicKey = session.DeviceSignPublicKey,
                     EncryptPublicKey = session.DeviceEncryptPublicKey,
+                    PqSignPublicKey = session.DevicePqSignPublicKey,
+                    PqEncryptPublicKey = session.DevicePqEncryptPublicKey,
                     Name = session.DeviceName,
                     JoinProof = session.DeviceJoinProof
                 }

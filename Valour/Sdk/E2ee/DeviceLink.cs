@@ -214,15 +214,31 @@ public static class DeviceLinkVerification
     /// <summary>
     /// Proves the new device read the secret shown by the existing device.
     /// </summary>
-    public static byte[] JoinMac(byte[] secret, long userId, string sessionId, DevicePublicKeys device) =>
-        E2eeCrypto.HmacSha256(secret, new E2eeWriter()
-            .WriteMagic("VLJ1")
+    public static byte[] JoinMac(byte[] secret, long userId, string sessionId, DevicePublicKeys device)
+    {
+        if (!device.HasPostQuantum)
+        {
+            return E2eeCrypto.HmacSha256(secret, new E2eeWriter()
+                .WriteMagic("VLJ1")
+                .WriteInt64(userId)
+                .WriteString(sessionId)
+                .WriteString(device.DeviceId)
+                .WriteFixed(device.SignPublicKey, E2eeCrypto.KeySize)
+                .WriteFixed(device.EncryptPublicKey, E2eeCrypto.KeySize)
+                .ToArray());
+        }
+
+        return E2eeCrypto.HmacSha256(secret, new E2eeWriter()
+            .WriteMagic("VLJ2")
             .WriteInt64(userId)
             .WriteString(sessionId)
             .WriteString(device.DeviceId)
             .WriteFixed(device.SignPublicKey, E2eeCrypto.KeySize)
             .WriteFixed(device.EncryptPublicKey, E2eeCrypto.KeySize)
+            .WriteFixed(device.PqSignPublicKey, E2eeCrypto.MlDsa65PublicKeySize)
+            .WriteFixed(device.PqEncryptPublicKey, E2eeCrypto.MlKem768PublicKeySize)
             .ToArray());
+    }
 
     public static bool VerifyJoinMac(byte[] secret, long userId, string sessionId, DevicePublicKeys device, byte[] mac) =>
         E2eeCrypto.FixedTimeEquals(JoinMac(secret, userId, sessionId, device), mac);

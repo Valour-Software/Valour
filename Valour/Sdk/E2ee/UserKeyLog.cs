@@ -88,12 +88,21 @@ public sealed class UserKeyLogRecord
 
     public DateTime Timestamp => DateTimeOffset.FromUnixTimeMilliseconds(TimestampMs).UtcDateTime;
 
+    private bool UsesPqFormat() =>
+        Device?.Keys?.HasPostQuantum == true ||
+        NewUserKey?.HasPostQuantum == true ||
+        Recovery?.HasPostQuantum == true ||
+        (Device?.JoinProof is { Length: > 0 } && Device.JoinProof.Length != E2eeCrypto.SignatureSize);
+
     public byte[] Encode()
     {
-        // Only removals changed format, so other entries stay readable by
-        // apps from before cutoffs existed.
+        var pq = UsesPqFormat();
+        // Only removals changed format in VKL2; VKL3 adds optional post-quantum
+        // public keys and variable-length join proofs. Classical entries keep
+        // VKL1/VKL2 so they remain byte-identical for older clients.
+        var magic = pq ? "VKL3" : Type == UserKeyLogEntryType.RevokeDevice ? "VKL2" : "VKL1";
         var writer = new E2eeWriter()
-            .WriteMagic(Type == UserKeyLogEntryType.RevokeDevice ? "VKL2" : "VKL1")
+            .WriteMagic(magic)
             .WriteInt64(UserId)
             .WriteInt32(Seq)
             .WriteInt32(Epoch)
@@ -106,25 +115,25 @@ public sealed class UserKeyLogRecord
         {
             case UserKeyLogEntryType.Genesis:
             case UserKeyLogEntryType.Reset:
-                WriteDevice(writer, Device);
-                WriteUserKey(writer, NewUserKey);
-                WriteOptionalRecovery(writer, Recovery);
+                WriteDevice(writer, Device, pq);
+                WriteUserKey(writer, NewUserKey, pq);
+                WriteOptionalRecovery(writer, Recovery, pq);
                 break;
             case UserKeyLogEntryType.AddDevice:
-                WriteDevice(writer, Device);
+                WriteDevice(writer, Device, pq);
                 break;
             case UserKeyLogEntryType.RevokeDevice:
                 writer.WriteString(TargetDeviceId);
-                WriteUserKey(writer, NewUserKey);
+                WriteUserKey(writer, NewUserKey, pq);
                 writer.WriteBytes(PreviousUserKeyWrapped);
                 WriteCutoffs(writer, AccessLogCutoffs);
                 break;
             case UserKeyLogEntryType.RotateUserKey:
-                WriteUserKey(writer, NewUserKey);
+                WriteUserKey(writer, NewUserKey, pq);
                 writer.WriteBytes(PreviousUserKeyWrapped);
                 break;
             case UserKeyLogEntryType.SetRecovery:
-                WriteOptionalRecovery(writer, Recovery);
+                WriteOptionalRecovery(writer, Recovery, pq);
                 break;
             default:
                 throw new E2eeFormatException("Unknown key log entry type.");
@@ -136,7 +145,9 @@ public sealed class UserKeyLogRecord
     public static UserKeyLogRecord Decode(byte[] body)
     {
         var reader = new E2eeReader(body);
-        var hasCutoffs = reader.ReadMagicOf("VKL1", "VKL2") == "VKL2";
+        var magic = reader.ReadMagicOf("VKL3", "VKL2", "VKL1");
+        var pq = magic == "VKL3";
+        var hasCutoffs = magic is "VKL2" or "VKL3";
         var userId = reader.ReadInt64();
         var seq = reader.ReadInt32();
         var epoch = reader.ReadInt32();
@@ -156,26 +167,26 @@ public sealed class UserKeyLogRecord
         {
             case UserKeyLogEntryType.Genesis:
             case UserKeyLogEntryType.Reset:
-                device = ReadDevice(reader);
-                newUserKey = ReadUserKey(reader);
-                recovery = ReadOptionalRecovery(reader);
+                device = ReadDevice(reader, pq);
+                newUserKey = ReadUserKey(reader, pq);
+                recovery = ReadOptionalRecovery(reader, pq);
                 break;
             case UserKeyLogEntryType.AddDevice:
-                device = ReadDevice(reader);
+                device = ReadDevice(reader, pq);
                 break;
             case UserKeyLogEntryType.RevokeDevice:
                 targetDeviceId = reader.ReadString();
-                newUserKey = ReadUserKey(reader);
+                newUserKey = ReadUserKey(reader, pq);
                 previousWrapped = reader.ReadBytes();
                 if (hasCutoffs)
                     cutoffs = ReadCutoffs(reader);
                 break;
             case UserKeyLogEntryType.RotateUserKey:
-                newUserKey = ReadUserKey(reader);
+                newUserKey = ReadUserKey(reader, pq);
                 previousWrapped = reader.ReadBytes();
                 break;
             case UserKeyLogEntryType.SetRecovery:
-                recovery = ReadOptionalRecovery(reader);
+                recovery = ReadOptionalRecovery(reader, pq);
                 break;
             default:
                 throw new E2eeFormatException("Unknown key log entry type.");
@@ -235,36 +246,74 @@ public sealed class UserKeyLogRecord
         return cutoffs;
     }
 
-    private static void WriteDevice(E2eeWriter writer, DeviceDescriptor device)
+    private static void WriteDevice(E2eeWriter writer, DeviceDescriptor device, bool pq)
     {
         writer.WriteString(device.Keys.DeviceId)
             .WriteFixed(device.Keys.SignPublicKey, E2eeCrypto.KeySize)
-            .WriteFixed(device.Keys.EncryptPublicKey, E2eeCrypto.KeySize)
-            .WriteString(device.Name ?? string.Empty)
-            .WriteFixed(device.JoinProof, E2eeCrypto.SignatureSize);
+            .WriteFixed(device.Keys.EncryptPublicKey, E2eeCrypto.KeySize);
+        if (pq)
+        {
+            writer.WriteBytes(device.Keys.PqSignPublicKey ?? [])
+                .WriteBytes(device.Keys.PqEncryptPublicKey ?? []);
+        }
+
+        writer.WriteString(device.Name ?? string.Empty);
+        if (pq)
+            writer.WriteBytes(device.JoinProof ?? []);
+        else
+            writer.WriteFixed(device.JoinProof, E2eeCrypto.SignatureSize);
     }
 
-    private static DeviceDescriptor ReadDevice(E2eeReader reader)
+    private static DeviceDescriptor ReadDevice(E2eeReader reader, bool pq)
     {
         var id = reader.ReadString();
         var sign = reader.ReadFixed(E2eeCrypto.KeySize);
         var encrypt = reader.ReadFixed(E2eeCrypto.KeySize);
+        byte[] pqSign = null;
+        byte[] pqEncrypt = null;
+        if (pq)
+        {
+            var s = reader.ReadBytes();
+            var e = reader.ReadBytes();
+            pqSign = s.Length > 0 ? s : null;
+            pqEncrypt = e.Length > 0 ? e : null;
+        }
+
         var name = reader.ReadString();
-        var proof = reader.ReadFixed(E2eeCrypto.SignatureSize);
-        return new DeviceDescriptor { Keys = new DevicePublicKeys(id, sign, encrypt), Name = name, JoinProof = proof };
+        var proof = pq ? reader.ReadBytes() : reader.ReadFixed(E2eeCrypto.SignatureSize);
+        return new DeviceDescriptor
+        {
+            Keys = new DevicePublicKeys(id, sign, encrypt, pqSign, pqEncrypt),
+            Name = name,
+            JoinProof = proof
+        };
     }
 
-    private static void WriteUserKey(E2eeWriter writer, UserPublicKey key)
+    private static void WriteUserKey(E2eeWriter writer, UserPublicKey key, bool pq)
     {
         writer.WriteInt32(key.Generation)
             .WriteFixed(key.SignPublicKey, E2eeCrypto.KeySize)
             .WriteFixed(key.EncryptPublicKey, E2eeCrypto.KeySize);
+        if (pq)
+        {
+            writer.WriteBytes(key.PqSignPublicKey ?? [])
+                .WriteBytes(key.PqEncryptPublicKey ?? []);
+        }
     }
 
-    private static UserPublicKey ReadUserKey(E2eeReader reader) =>
-        new(reader.ReadInt32(), reader.ReadFixed(E2eeCrypto.KeySize), reader.ReadFixed(E2eeCrypto.KeySize));
+    private static UserPublicKey ReadUserKey(E2eeReader reader, bool pq)
+    {
+        var gen = reader.ReadInt32();
+        var sign = reader.ReadFixed(E2eeCrypto.KeySize);
+        var enc = reader.ReadFixed(E2eeCrypto.KeySize);
+        if (!pq)
+            return new UserPublicKey(gen, sign, enc);
+        var pqSign = reader.ReadBytes();
+        var pqEnc = reader.ReadBytes();
+        return new UserPublicKey(gen, sign, enc, pqSign.Length > 0 ? pqSign : null, pqEnc.Length > 0 ? pqEnc : null);
+    }
 
-    private static void WriteOptionalRecovery(E2eeWriter writer, DevicePublicKeys recovery)
+    private static void WriteOptionalRecovery(E2eeWriter writer, DevicePublicKeys recovery, bool pq)
     {
         writer.WriteBool(recovery is not null);
         if (recovery is null)
@@ -272,14 +321,25 @@ public sealed class UserKeyLogRecord
         writer.WriteString(recovery.DeviceId)
             .WriteFixed(recovery.SignPublicKey, E2eeCrypto.KeySize)
             .WriteFixed(recovery.EncryptPublicKey, E2eeCrypto.KeySize);
+        if (pq)
+        {
+            writer.WriteBytes(recovery.PqSignPublicKey ?? [])
+                .WriteBytes(recovery.PqEncryptPublicKey ?? []);
+        }
     }
 
-    private static DevicePublicKeys ReadOptionalRecovery(E2eeReader reader)
+    private static DevicePublicKeys ReadOptionalRecovery(E2eeReader reader, bool pq)
     {
         if (!reader.ReadBool())
             return null;
-        return new DevicePublicKeys(reader.ReadString(), reader.ReadFixed(E2eeCrypto.KeySize),
-            reader.ReadFixed(E2eeCrypto.KeySize));
+        var id = reader.ReadString();
+        var sign = reader.ReadFixed(E2eeCrypto.KeySize);
+        var enc = reader.ReadFixed(E2eeCrypto.KeySize);
+        if (!pq)
+            return new DevicePublicKeys(id, sign, enc);
+        var pqSign = reader.ReadBytes();
+        var pqEnc = reader.ReadBytes();
+        return new DevicePublicKeys(id, sign, enc, pqSign.Length > 0 ? pqSign : null, pqEnc.Length > 0 ? pqEnc : null);
     }
 }
 
@@ -358,6 +418,19 @@ public sealed class UserKeyState
     public List<UserKeyLogRecord> Records { get; } = new();
 
     public bool HasIdentity => UserKey is not null;
+
+    /// <summary>
+    /// True only when this generation was distributed exclusively to hybrid
+    /// recipients. This says nothing about past generations or other members.
+    /// </summary>
+    public bool HasOnlyHybridKeyBoxes { get; internal set; }
+
+    internal bool AllRecipientsHybrid =>
+        Recovery is not { HasPostQuantum: false } &&
+        ActiveDevices.Values.All(device => device.Keys.HasPostQuantum);
+
+    internal bool NeedsHybridRotation => HasIdentity &&
+        (!UserKey.HasPostQuantum || (!HasOnlyHybridKeyBoxes && AllRecipientsHybrid));
 
     /// <summary>
     /// Returns the public keys of a signer if it may currently act for the user.
@@ -483,6 +556,13 @@ public static class UserKeyLogVerifier
                 throw new E2eeFormatException("Unknown key log entry type.");
         }
 
+        // Replacing a recovery code doesn't erase copies of the current key
+        // wrapped to its predecessor. Only a new generation clears that history.
+        if (record.NewUserKey is not null)
+            state.HasOnlyHybridKeyBoxes = state.UserKey.HasPostQuantum && state.AllRecipientsHybrid;
+        else if (record.Device?.Keys.HasPostQuantum == false || record.Recovery?.HasPostQuantum == false)
+            state.HasOnlyHybridKeyBoxes = false;
+
         state.HeadSeq = record.Seq;
         state.HeadHash = entry.Hash();
         state.HeadTimestampMs = record.TimestampMs;
@@ -508,7 +588,8 @@ public static class UserKeyLogVerifier
         // A start entry is signed by the device it introduces. Nothing earlier
         // vouches for it, which is exactly why resets are shown to contacts.
         if (record.SignerId != record.Device.Keys.DeviceId ||
-            !E2eeCrypto.Verify(record.Device.Keys.SignPublicKey, entry.Body, entry.Signature))
+            !E2eeCrypto.Verify(record.Device.Keys.SignPublicKey, record.Device.Keys.PqSignPublicKey, entry.Body,
+                entry.Signature))
             throw new E2eeVerificationException("Start entry is not signed by its device.");
 
         var expectedGeneration = state.UserKeyGenerations.Count == 0 ? 1 : state.UserKeyGenerations.Keys.Max() + 1;
@@ -535,14 +616,28 @@ public static class UserKeyLogVerifier
     /// <summary>See <see cref="UserKeyState.EpochKeyIds"/>.</summary>
     public static byte[] ComputeKeyId(long userId, int epoch, UserPublicKey firstUserKey)
     {
-        var input = new E2eeWriter()
-            .WriteMagic("VKI1")
+        if (!firstUserKey.HasPostQuantum)
+        {
+            var input = new E2eeWriter()
+                .WriteMagic("VKI1")
+                .WriteInt64(userId)
+                .WriteInt32(epoch)
+                .WriteFixed(firstUserKey.SignPublicKey, E2eeCrypto.KeySize)
+                .WriteFixed(firstUserKey.EncryptPublicKey, E2eeCrypto.KeySize)
+                .ToArray();
+            return E2eeCrypto.Sha256(input)[..UserKeyState.KeyIdSize];
+        }
+
+        var pqInput = new E2eeWriter()
+            .WriteMagic("VKI2")
             .WriteInt64(userId)
             .WriteInt32(epoch)
             .WriteFixed(firstUserKey.SignPublicKey, E2eeCrypto.KeySize)
             .WriteFixed(firstUserKey.EncryptPublicKey, E2eeCrypto.KeySize)
+            .WriteFixed(firstUserKey.PqSignPublicKey, E2eeCrypto.MlDsa65PublicKeySize)
+            .WriteFixed(firstUserKey.PqEncryptPublicKey, E2eeCrypto.MlKem768PublicKeySize)
             .ToArray();
-        return E2eeCrypto.Sha256(input)[..UserKeyState.KeyIdSize];
+        return E2eeCrypto.Sha256(pqInput)[..UserKeyState.KeyIdSize];
     }
 
     private static void ApplyAddDevice(UserKeyState state, UserKeyLogRecord record, UserKeyLogEntry entry)
@@ -584,6 +679,9 @@ public static class UserKeyLogVerifier
 
     private static void SetUserKey(UserKeyState state, UserKeyLogRecord record)
     {
+        if (state.UserKey.HasPostQuantum && !record.NewUserKey.HasPostQuantum)
+            throw new E2eeVerificationException("A rotation cannot remove post-quantum user keys.");
+
         state.UserKey = record.NewUserKey;
         state.UserKeyGenerations[record.NewUserKey.Generation] = record.NewUserKey;
         state.PreviousUserKeyWrapped[record.NewUserKey.Generation] = record.PreviousUserKeyWrapped;
@@ -613,7 +711,7 @@ public static class UserKeyLogVerifier
         var signer = state.GetActiveSigner(record.SignerId);
         if (signer is null)
             throw new E2eeVerificationException("Key log entry is signed by a device that is not active.");
-        if (!E2eeCrypto.Verify(signer.SignPublicKey, entry.Body, entry.Signature))
+        if (!E2eeCrypto.Verify(signer.SignPublicKey, signer.PqSignPublicKey, entry.Body, entry.Signature))
             throw new E2eeVerificationException("Key log entry signature is invalid.");
     }
 
@@ -633,8 +731,21 @@ public static class UserKeyLogVerifier
     private static void ValidateRecoveryKeys(DevicePublicKeys recovery)
     {
         if (recovery.SignPublicKey?.Length != E2eeCrypto.KeySize ||
-            recovery.EncryptPublicKey?.Length != E2eeCrypto.KeySize ||
-            recovery.DeviceId != RecoveryKey.IdPrefix + DevicePublicKeys.DeriveDeviceId(recovery.SignPublicKey))
+            recovery.EncryptPublicKey?.Length != E2eeCrypto.KeySize)
+            throw new E2eeVerificationException("Invalid recovery key.");
+
+        var hasPqSign = recovery.PqSignPublicKey is { Length: > 0 };
+        var hasPqEnc = recovery.PqEncryptPublicKey is { Length: > 0 };
+        if (hasPqSign != hasPqEnc)
+            throw new E2eeVerificationException("Incomplete post-quantum recovery key.");
+        if (hasPqSign && (recovery.PqSignPublicKey.Length != E2eeCrypto.MlDsa65PublicKeySize ||
+                          recovery.PqEncryptPublicKey.Length != E2eeCrypto.MlKem768PublicKeySize))
+            throw new E2eeVerificationException("Invalid post-quantum recovery key.");
+
+        var expectedId = RecoveryKey.IdPrefix +
+                         DevicePublicKeys.DeriveDeviceId(recovery.SignPublicKey,
+                             hasPqSign ? recovery.PqSignPublicKey : null);
+        if (recovery.DeviceId != expectedId)
             throw new E2eeVerificationException("Invalid recovery key.");
     }
 
@@ -643,6 +754,15 @@ public static class UserKeyLogVerifier
         if (key is null || key.SignPublicKey?.Length != E2eeCrypto.KeySize ||
             key.EncryptPublicKey?.Length != E2eeCrypto.KeySize)
             throw new E2eeFormatException("Invalid user key.");
+
+        var hasPqSign = key.PqSignPublicKey is { Length: > 0 };
+        var hasPqEnc = key.PqEncryptPublicKey is { Length: > 0 };
+        if (hasPqSign != hasPqEnc)
+            throw new E2eeFormatException("Incomplete post-quantum user key.");
+        if (hasPqSign && (key.PqSignPublicKey.Length != E2eeCrypto.MlDsa65PublicKeySize ||
+                          key.PqEncryptPublicKey.Length != E2eeCrypto.MlKem768PublicKeySize))
+            throw new E2eeFormatException("Invalid post-quantum user key.");
+
         if (key.Generation != expectedGeneration)
             throw new E2eeVerificationException("User key generation is out of order.");
     }
@@ -697,6 +817,24 @@ public static class UserKeyLogBuilder
             NewUserKey = newUserKey.PublicKey,
             PreviousUserKeyWrapped = newUserKey.WrapPrevious(state.UserId, currentUserKey),
             AccessLogCutoffs = cutoffs ?? []
+        };
+        return SignRecord(record, sign);
+    }
+
+    public static UserKeyLogEntry RotateUserKey(UserKeyState state, string signerId, Func<byte[], byte[]> sign,
+        UserKeyPair newUserKey, UserKeyPair currentUserKey, long timestampMs)
+    {
+        var record = new UserKeyLogRecord
+        {
+            UserId = state.UserId,
+            Seq = state.HeadSeq + 1,
+            Epoch = state.Epoch,
+            PreviousHash = state.HeadHash,
+            Type = UserKeyLogEntryType.RotateUserKey,
+            TimestampMs = Math.Max(timestampMs, state.HeadTimestampMs),
+            SignerId = signerId,
+            NewUserKey = newUserKey.PublicKey,
+            PreviousUserKeyWrapped = newUserKey.WrapPrevious(state.UserId, currentUserKey)
         };
         return SignRecord(record, sign);
     }

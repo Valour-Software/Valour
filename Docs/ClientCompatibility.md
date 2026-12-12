@@ -161,8 +161,9 @@ script uses it, and it is only correct on a release's own commit.
 
 ## Ending support for older clients
 
-The server reports `InstanceManifest.OldestSupportedClientProtocol` to clients
-as the manifest's `MinimumClientProtocol`. A client whose
+The default `MinimumClientProtocol` is `InstanceManifest.OldestSupportedClientProtocol`.
+Instances with [hybrid encryption](EndToEndEncryption.md#post-quantum-rollout)
+enabled require at least protocol 2. A client whose
 `InstanceManifest.CurrentClientProtocol` is lower shows a notice that cannot be
 dismissed, asking the person to update. Raising `CurrentClientProtocol` alone
 locks nobody out.

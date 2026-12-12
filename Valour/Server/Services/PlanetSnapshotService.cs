@@ -1263,7 +1263,7 @@ public class PlanetSnapshotService
             return TaskResult.FromFailure("Snapshot contains invalid automod terms.");
 
         if (snapshot.ServerPublicKeys.Any(x => string.IsNullOrEmpty(x.Key) || x.Key.Length > 64 ||
-                                               x.Value?.Length != Valour.Sdk.E2ee.E2eeCrypto.KeySize))
+                                               !Valour.Sdk.E2ee.E2eeCrypto.IsValidServerPublicKey(x.Value)))
             return TaskResult.FromFailure("Snapshot contains invalid server keys.");
 
         return TaskResult.SuccessResult;

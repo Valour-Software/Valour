@@ -172,6 +172,40 @@ public partial class E2eeService : ServiceBase
     /// </summary>
     public string PendingRecoveryCode { get; private set; }
 
+    /// <summary>
+    /// True when the instance advertises post-quantum E2EE writing in its
+    /// manifest. Reading and verifying post-quantum formats is always enabled
+    /// regardless of this flag.
+    /// </summary>
+    public bool PostQuantumWriteEnabled =>
+        _client.InstanceManifest?.Capabilities?.PostQuantumE2ee ?? false;
+
+    private DeviceKeyPair GenerateDeviceKey() =>
+        PostQuantumWriteEnabled ? DeviceKeyPair.Generate() : DeviceKeyPair.GenerateClassical();
+
+    private UserKeyPair GenerateUserKey(int generation, bool forcePostQuantum = false) =>
+        (forcePostQuantum || PostQuantumWriteEnabled)
+            ? UserKeyPair.Generate(generation)
+            : UserKeyPair.GenerateClassical(generation);
+
+    private RecoveryKey GenerateRecoveryKey() =>
+        PostQuantumWriteEnabled ? RecoveryKey.Generate() : RecoveryKey.GenerateClassical();
+
+    private void MaybeStartPostQuantumUpgrade()
+    {
+        if (!PostQuantumWriteEnabled || MyKeyState?.NeedsHybridRotation != true)
+            return;
+
+        // The identity lock serializes competing refreshes. Recheck the
+        // verified log under that lock before creating another generation.
+        _ = RunInBackgroundAsync(async () =>
+        {
+            var result = await UpgradeUserKeyToPostQuantumAsync();
+            if (!result.Success)
+                LogWarning($"Automatic post-quantum user key upgrade deferred: {result.Message}");
+        }, "Automatic post-quantum user key upgrade failed");
+    }
+
     private readonly ValourClient _client;
     private readonly SemaphoreSlim _identityLock = new(1, 1);
 
@@ -215,6 +249,8 @@ public partial class E2eeService : ServiceBase
             return;
         Status = status;
         StatusChanged?.Invoke(status);
+        if (status == E2eeStatus.Ready)
+            MaybeStartPostQuantumUpgrade();
     }
 
     private void SetKeysResetElsewhere(bool value)

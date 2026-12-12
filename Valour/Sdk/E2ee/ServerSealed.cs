@@ -34,23 +34,30 @@ public sealed class ServerSealedHeader
     public string ServerKeyId { get; init; }
     public byte[] Attestation { get; init; }
 
-    public byte[] Encode() => new E2eeWriter()
-        .WriteMagic("VSH2")
-        .WriteInt64(ChannelId)
-        .WriteInt64(PlanetId)
-        .WriteInt32(Generation)
-        .WriteFixed(Nonce, 16)
-        .WriteByte((byte)Kind)
-        .WriteInt64(AuthorUserId)
-        .WriteInt64(TimeSentMs)
-        .WriteString(ServerKeyId)
-        .WriteFixed(Attestation, E2eeCrypto.SignatureSize)
-        .ToArray();
+    public byte[] Encode()
+    {
+        var legacy = Attestation?.Length == E2eeCrypto.SignatureSize;
+        var writer = new E2eeWriter()
+            .WriteMagic(legacy ? "VSH2" : "VSH3")
+            .WriteInt64(ChannelId)
+            .WriteInt64(PlanetId)
+            .WriteInt32(Generation)
+            .WriteFixed(Nonce, 16)
+            .WriteByte((byte)Kind)
+            .WriteInt64(AuthorUserId)
+            .WriteInt64(TimeSentMs)
+            .WriteString(ServerKeyId);
+        if (legacy)
+            writer.WriteFixed(Attestation, E2eeCrypto.SignatureSize);
+        else
+            writer.WriteBytes(Attestation);
+        return writer.ToArray();
+    }
 
     public static ServerSealedHeader Decode(byte[] data)
     {
         var reader = new E2eeReader(data);
-        reader.ReadMagic("VSH2");
+        var magic = reader.ReadMagicOf("VSH3", "VSH2");
         var header = new ServerSealedHeader
         {
             ChannelId = reader.ReadInt64(),
@@ -61,7 +68,7 @@ public sealed class ServerSealedHeader
             AuthorUserId = reader.ReadInt64(),
             TimeSentMs = reader.ReadInt64(),
             ServerKeyId = reader.ReadString(),
-            Attestation = reader.ReadFixed(E2eeCrypto.SignatureSize)
+            Attestation = magic == "VSH2" ? reader.ReadFixed(E2eeCrypto.SignatureSize) : reader.ReadBytes()
         };
         reader.EnsureEnd();
         return header;
@@ -158,7 +165,7 @@ public static class ServerSealing
     /// </summary>
     public static byte[] Seal(byte[] channelSealPublicKey, long channelId, long planetId, int generation,
         ServerSealedKind kind, long authorUserId, long timeSentMs, string content, IReadOnlyList<string> embeds,
-        string serverKeyId, Func<byte[], byte[]> serverSign)
+        string serverKeyId, Func<byte[], byte[]> serverSign, byte[] channelSealPqPublicKey = null)
     {
         embeds = embeds?.Where(e => !string.IsNullOrWhiteSpace(e)).ToList() ?? [];
         if (embeds.Count > ServerSealedPayload.MaxEmbeds)
@@ -185,7 +192,8 @@ public static class ServerSealing
 
         var headerBytes = header.Encode();
         var payload = new ServerSealedPayload { Content = content, Embeds = embeds, Salt = salt };
-        var sealedPayload = E2eeCrypto.Seal(channelSealPublicKey, payload.Encode(), Context(headerBytes));
+        var sealedPayload = E2eeCrypto.Seal(channelSealPublicKey, channelSealPqPublicKey, payload.Encode(),
+            Context(headerBytes));
 
         return new E2eeWriter()
             .WriteMagic("VSE1")
@@ -215,7 +223,7 @@ public static class ServerSealing
             throw new E2eeVerificationException("Message was sealed for a different channel key.");
 
         var payload = ServerSealedPayload.Decode(
-            E2eeCrypto.Open(channelKey.SealPrivateKey, sealedPayload, Context(headerBytes)));
+            E2eeCrypto.Open(channelKey.SealPrivateKey, channelKey.SealPqSeed, sealedPayload, Context(headerBytes)));
 
         if (!VerifyAttestation(header, payload.Salt, payload.Content, payload.Embed,
                 getServerPublicKey(header.ServerKeyId)))
@@ -231,7 +239,7 @@ public static class ServerSealing
             return false;
         var data = AttestationData(header.Nonce, header.ChannelId, header.PlanetId, header.AuthorUserId,
             header.TimeSentMs, header.Kind, ContentHash(salt, content, embed));
-        return E2eeCrypto.Verify(serverPublicKey, data, header.Attestation);
+        return E2eeCrypto.VerifyServerKey(serverPublicKey, data, header.Attestation);
     }
 
     private static string Context(byte[] headerBytes) =>

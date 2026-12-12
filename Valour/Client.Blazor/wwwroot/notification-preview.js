@@ -224,12 +224,14 @@
 
     function decodeEnvelope(bytes) {
         const reader = new Reader(bytes);
-        reader.readMagic('VME1');
+        const magic = reader.readMagic('VNP1', 'VME2', 'VME1');
         const envelope = {
             header: reader.readBytes(),
             body: reader.readBytes(),
-            signature: reader.readFixed(SIGNATURE_SIZE),
         };
+        // A compact push preview contains only the authenticated header and body.
+        if (magic === 'VME1') reader.readFixed(SIGNATURE_SIZE);
+        if (magic === 'VME2') reader.readBytes();
         reader.ensureEnd();
         return envelope;
     }

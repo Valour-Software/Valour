@@ -6,13 +6,6 @@ namespace Valour.Sdk.Services;
 public partial class E2eeService
 {
     /// <summary>
-    /// The largest pin set an approving device sends. The server refuses
-    /// larger ones; a device with more pins than this links without sending
-    /// them.
-    /// </summary>
-    private const int MaxLinkPinsBytes = 2 * 1024 * 1024 - 1024;
-
-    /// <summary>
     /// What an approving device has verified, sent to a new device during an
     /// authenticated link so the new device starts from the same checks
     /// instead of trusting whatever the server shows it first.
@@ -59,13 +52,13 @@ public partial class E2eeService
         set.DirectPeers = _directPeers.ToArray().ToDictionary(p => p.Key, p => p.Value);
 
         var json = JsonSerializer.SerializeToUtf8Bytes(set);
-        if (json.Length > MaxLinkPinsBytes)
+        if (json.Length > E2eeLimits.MaxLinkPinsBytes - E2eeCrypto.SealedBoxOverhead(newDevice.HasPostQuantum))
         {
             LogWarning("This device has too many pins to send to the new device, so it starts without them.");
             return null;
         }
 
-        return E2eeCrypto.Seal(newDevice.EncryptPublicKey, json,
+        return E2eeCrypto.Seal(newDevice.EncryptPublicKey, newDevice.PqEncryptPublicKey, json,
             DeviceLinkVerification.PinsContext(_client.Me.Id, sessionId, newDevice.DeviceId));
     }
 
@@ -80,7 +73,7 @@ public partial class E2eeService
 
         try
         {
-            var json = E2eeCrypto.Open(device.EncryptPrivateKey, sealedPins,
+            var json = device.Open(sealedPins,
                 DeviceLinkVerification.PinsContext(_client.Me.Id, sessionId, device.DeviceId));
             return JsonSerializer.Deserialize<LinkPinSet>(json);
         }

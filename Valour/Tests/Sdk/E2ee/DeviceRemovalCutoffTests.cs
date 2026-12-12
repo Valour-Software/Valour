@@ -175,13 +175,30 @@ public class DeviceRemovalCutoffTests
         Assert.Equal(cutoffs, revoke.AccessLogCutoffs);
         Assert.Equal(-1, owner.State.EverDevices[owner.Laptop.DeviceId].AccessLogCutoffs[(AccessLogScope.GroupChannel, 77)]);
 
-        // Only removals use the newer format.
-        Assert.Equal("VKL1"u8.ToArray(), owner.Entries[1].Body[..4]);
-        Assert.Equal("VKL2"u8.ToArray(), owner.Entries[^1].Body[..4]);
+        // Post-quantum entries use VKL3; classical entries keep VKL1/VKL2.
+        Assert.Equal("VKL3"u8.ToArray(), owner.Entries[1].Body[..4]);
+        Assert.Equal("VKL3"u8.ToArray(), owner.Entries[^1].Body[..4]);
 
-        // A revocation written before cutoffs existed has the older magic and
+        // A classical revocation written before cutoffs existed has VKL1 and
         // no cutoff list.
-        var body = owner.Entries[^1].Body;
+        var classicalPhone = DeviceKeyPair.GenerateClassical();
+        var classicalLaptop = DeviceKeyPair.GenerateClassical();
+        var classicalUk1 = UserKeyPair.GenerateClassical(1);
+        var classicalUk2 = UserKeyPair.GenerateClassical(2);
+        var classicalEntries = new List<UserKeyLogEntry>
+        {
+            UserKeyLogBuilder.Genesis(100, classicalPhone, "Phone", classicalUk1, null, 1000)
+        };
+        var classicalState = UserKeyLogVerifier.Verify(100, classicalEntries);
+        classicalEntries.Add(UserKeyLogBuilder.AddDevice(classicalState, classicalPhone.DeviceId, classicalPhone.Sign,
+            UserKeyLogBuilder.Describe(100, classicalLaptop, "Laptop"), 2000));
+        classicalState = UserKeyLogVerifier.Verify(100, classicalEntries);
+        classicalEntries.Add(UserKeyLogBuilder.RevokeDevice(classicalState, classicalPhone.DeviceId, classicalPhone.Sign,
+            classicalLaptop.DeviceId, classicalUk2, classicalUk1, 3000, cutoffs));
+        Assert.Equal("VKL1"u8.ToArray(), classicalEntries[1].Body[..4]);
+        Assert.Equal("VKL2"u8.ToArray(), classicalEntries[^1].Body[..4]);
+
+        var body = classicalEntries[^1].Body;
         var older = body[..^(4 + cutoffs.Count * 13)];
         "VKL1"u8.CopyTo(older);
         Assert.Null(UserKeyLogRecord.Decode(older).AccessLogCutoffs);

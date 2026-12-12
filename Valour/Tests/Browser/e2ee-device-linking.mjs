@@ -83,7 +83,9 @@ try {
     const laptop = await open(alice.token, 'alice-laptop');
     await laptop.getByText('Your messages are encrypted').waitFor();
     const code = await laptop.locator('.code-groups').innerText();
-    assert.match(code.replace(/\s+/g, ''), /^[0-9A-Z]{32}$/);
+    const manifest = await api(null, 'GET', '/.well-known/valour-instance');
+    const hybrid = manifest.body.capabilities.postQuantumE2ee;
+    assert.match(code.replace(/\s+/g, ''), hybrid ? /^[0-9A-Z]{48}$/ : /^[0-9A-Z]{32}$/);
     await shot(laptop, '01-recovery-code');
     await laptop.getByText('I saved my recovery code somewhere safe').click();
     await laptop.getByRole('button', { name: 'Done' }).click();

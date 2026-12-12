@@ -742,7 +742,7 @@ public static class AccessLogVerifier
         if (!userStates.TryGetValue(record.SignerUserId, out var signerState) || signerState is null)
             throw new E2eeVerificationException("Access log signer's keys are unavailable.");
         var device = signerState.GetDeviceAt(record.SignerDeviceId, record.Timestamp);
-        if (device is null || !E2eeCrypto.Verify(device.SignPublicKey, entry.Body, entry.Signature))
+        if (device is null || !E2eeCrypto.Verify(device.SignPublicKey, device.PqSignPublicKey, entry.Body, entry.Signature))
             throw new E2eeVerificationException("Access log entry signature is invalid.");
         var epoch = signerState.EverDevices[record.SignerDeviceId].Epoch;
         if (!signerState.EpochKeyIds.TryGetValue(epoch, out var keyId))

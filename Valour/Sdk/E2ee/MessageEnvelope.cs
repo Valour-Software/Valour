@@ -408,22 +408,29 @@ public sealed class MessageEnvelope
     public byte[] Body { get; init; }
     public byte[] Signature { get; init; }
 
-    public byte[] Encode() => new E2eeWriter()
-        .WriteMagic("VME1")
-        .WriteBytes(Header)
-        .WriteBytes(Body)
-        .WriteFixed(Signature, E2eeCrypto.SignatureSize)
-        .ToArray();
+    public byte[] Encode()
+    {
+        var legacy = Signature?.Length == E2eeCrypto.SignatureSize;
+        var writer = new E2eeWriter()
+            .WriteMagic(legacy ? "VME1" : "VME2")
+            .WriteBytes(Header)
+            .WriteBytes(Body);
+        if (legacy)
+            writer.WriteFixed(Signature, E2eeCrypto.SignatureSize);
+        else
+            writer.WriteBytes(Signature);
+        return writer.ToArray();
+    }
 
     public static MessageEnvelope Decode(byte[] data)
     {
         var reader = new E2eeReader(data);
-        reader.ReadMagic("VME1");
+        var magic = reader.ReadMagicOf("VME2", "VME1");
         var envelope = new MessageEnvelope
         {
             Header = reader.ReadBytes(),
             Body = reader.ReadBytes(),
-            Signature = reader.ReadFixed(E2eeCrypto.SignatureSize)
+            Signature = magic == "VME1" ? reader.ReadFixed(E2eeCrypto.SignatureSize) : reader.ReadBytes()
         };
         reader.EnsureEnd();
         return envelope;
@@ -439,8 +446,9 @@ public sealed class MessageEnvelope
 
     public byte[] BodyHash() => E2eeCrypto.Sha256(Body);
 
-    public static bool VerifySignature(byte[] header, byte[] bodyHash, byte[] signature, byte[] authorSignPublicKey) =>
-        E2eeCrypto.Verify(authorSignPublicKey, SignedData(header, bodyHash), signature);
+    public static bool VerifySignature(byte[] header, byte[] bodyHash, byte[] signature, byte[] authorSignPublicKey,
+        byte[] authorPqSignPublicKey = null) =>
+        E2eeCrypto.Verify(authorSignPublicKey, authorPqSignPublicKey, SignedData(header, bodyHash), signature);
 }
 
 /// <summary>
@@ -560,7 +568,8 @@ public static class MessageCrypto
 
         var device = author.GetDeviceAt(header.AuthorDeviceId, sentAt);
         if (device is null ||
-            !MessageEnvelope.VerifySignature(envelope.Header, envelope.BodyHash(), envelope.Signature, device.SignPublicKey))
+            !MessageEnvelope.VerifySignature(envelope.Header, envelope.BodyHash(), envelope.Signature,
+                device.SignPublicKey, device.PqSignPublicKey))
             throw new E2eeVerificationException("Message signature is invalid.");
 
         var plaintext = E2eeCrypto.Decrypt(MessageKey(channelKey, header.MessageNonce, header.Revision), envelope.Body,

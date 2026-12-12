@@ -21,6 +21,7 @@ public class InstanceApi
         PlatformBannerService platformBannerService)
     {
         var hosting = HostingConfig.Current;
+        var postQuantum = E2eeConfig.Current?.PostQuantumEnabled ?? false;
 
         var voiceConfigured = voiceProvider.IsConfigured;
         var voiceEndpoint = voiceConfigured && voiceProvider.Kind == VoiceProvider.LiveKit
@@ -31,7 +32,9 @@ public class InstanceApi
         {
             Name = hosting.InstanceName,
             Version = typeof(ISharedUser).Assembly.GetName().Version?.ToString(),
-            MinimumClientProtocol = InstanceManifest.OldestSupportedClientProtocol,
+            MinimumClientProtocol = postQuantum
+                ? Math.Max(InstanceManifest.OldestSupportedClientProtocol, InstanceManifest.PostQuantumProtocol)
+                : InstanceManifest.OldestSupportedClientProtocol,
             ClientProtocol = InstanceManifest.CurrentClientProtocol,
             IsOfficial = string.Equals(hosting.RootDomain, "valour.gg", StringComparison.OrdinalIgnoreCase),
             Hosts = new InstanceHosts
@@ -56,6 +59,7 @@ public class InstanceApi
                 OpenRegistration = true,
                 FederationHub = FederationHubService.HubEnabled,
                 FederationNode = FederationNodeService.NodeEnabled,
+                PostQuantumE2ee = postQuantum,
             },
             DefaultMaxUploadBytes = UserStorageService.DefaultMaxUploadBytes,
             PlatformBanner = await platformBannerService.GetAsync(),

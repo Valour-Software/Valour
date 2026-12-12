@@ -899,6 +899,14 @@ namespace Valour.Database.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("device_name");
 
+                    b.Property<byte[]>("DevicePqEncryptPublicKey")
+                        .HasColumnType("bytea")
+                        .HasColumnName("device_pq_encrypt_public_key");
+
+                    b.Property<byte[]>("DevicePqSignPublicKey")
+                        .HasColumnType("bytea")
+                        .HasColumnName("device_pq_sign_public_key");
+
                     b.Property<byte[]>("DeviceSignPublicKey")
                         .HasColumnType("bytea")
                         .HasColumnName("device_sign_public_key");

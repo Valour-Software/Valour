@@ -56,4 +56,14 @@ public class E2eeConfig
     /// someone who holds it leaves.
     /// </summary>
     public int LargePlanetRotationDays { get; set; } = 7;
+
+    /// <summary>
+    /// When true, the server advertises post-quantum E2EE writing in
+    /// /.well-known/valour-instance and uses hybrid post-quantum keys for
+    /// server attestation and server-created channel keys. Clients always read
+    /// and verify both classical and post-quantum formats; enable this only
+    /// after protocol 2 clients have rolled out. Enabling it sets the manifest
+    /// minimum to at least 2. Disabling it does not convert existing records.
+    /// </summary>
+    public bool PostQuantumEnabled { get; set; } = false;
 }
