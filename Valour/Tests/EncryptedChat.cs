@@ -34,6 +34,8 @@ public static class EncryptedChat
         var http = fixture.Factory.CreateClient();
         http.BaseAddress = new Uri(client.BaseAddress);
         client.SetHttpClient(http);
+        // Match the app startup sequence so tests exercise the configured write format.
+        Assert.NotNull(await client.FetchInstanceManifestAsync());
         client.E2eeService.KeyStore = store ?? new MemoryE2eeKeyStore();
         client.E2eeService.AutoSetUp = autoSetUp;
         client.E2eeService.AutoRecover = false;

@@ -184,6 +184,26 @@ public sealed class NotificationPreview
 /// </summary>
 public static class NotificationPreviewDecryptor
 {
+    // A hybrid signature alone exceeds the push budget after base64 encoding.
+    // VNP1 is accepted only here, never as a signed chat message.
+    public static byte[] EncodePreview(MessageEnvelope message) =>
+        new E2eeWriter().WriteMagic("VNP1").WriteBytes(message.Header).WriteBytes(message.Body).ToArray();
+
+    private static (byte[] Header, byte[] Body) ReadPreview(byte[] data)
+    {
+        if (!data.AsSpan().StartsWith("VNP1"u8))
+        {
+            var message = MessageEnvelope.Decode(data);
+            return (message.Header, message.Body);
+        }
+
+        var reader = new E2eeReader(data);
+        reader.ReadMagic("VNP1");
+        var fields = (reader.ReadBytes(), reader.ReadBytes());
+        reader.EnsureEnd();
+        return fields;
+    }
+
     /// <summary>
     /// Decrypts an envelope with a content key from the set. Returns null when
     /// the set has no key for it or it does not decrypt.
@@ -201,7 +221,8 @@ public static class NotificationPreviewDecryptor
 
         try
         {
-            var (decoded, header) = MessageCrypto.ReadHeader(envelope);
+            var decoded = ReadPreview(envelope);
+            var header = MessageEnvelopeHeader.Decode(decoded.Header);
             if (header.ChannelId != channelId || header.PlanetId != planetId)
                 return null;
 

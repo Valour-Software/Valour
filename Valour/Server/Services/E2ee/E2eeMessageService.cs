@@ -21,7 +21,7 @@ public class E2eeMessageService
     // A server-sealed webhook message may carry five embeds of up to 64 KB each.
     private const int MaxEvidenceEmbedLength = 5 * 64 * 1024 + 1024;
 
-    private const int MaxEnvelopeSize = 24 * 1024;
+    private const int MaxEnvelopeSize = 32 * 1024;
     private const int MaxMentions = 50;
 
     private readonly ValourDb _db;
@@ -117,7 +117,8 @@ public class E2eeMessageService
         var device = author?.GetActiveSigner(header.AuthorDeviceId);
         if (device is null || header.AuthorDeviceId.StartsWith(RecoveryKey.IdPrefix, StringComparison.Ordinal))
             return TaskResult<MessageEnvelopeHeader>.FromFailure("The sending device is not active.");
-        if (!MessageEnvelope.VerifySignature(envelope.Header, envelope.BodyHash(), envelope.Signature, device.SignPublicKey))
+        if (!MessageEnvelope.VerifySignature(envelope.Header, envelope.BodyHash(), envelope.Signature,
+                device.SignPublicKey, device.PqSignPublicKey))
             return TaskResult<MessageEnvelopeHeader>.FromFailure("The message signature is invalid.");
 
         var terms = SearchTerms.Normalize(message.SearchTerms ?? []);
@@ -186,11 +187,12 @@ public class E2eeMessageService
         IReadOnlyList<string> embeds = null)
     {
         var generation = await _channelKeys.EnsureSealingGenerationAsync(channel);
+        var sealPqPublicKey = ChannelKeyGenerationRecord.Decode(generation.Body).SealPqPublicKey;
         var (keyId, sign) = await _serverKeys.GetSignerAsync();
         message.Envelope = ServerSealing.Seal(generation.SealPublicKey, message.ChannelId, message.PlanetId ?? 0,
             generation.Generation, kind, message.AuthorUserId,
             new DateTimeOffset(DateTime.SpecifyKind(message.TimeSent, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
-            message.Content, embeds, keyId, sign);
+            message.Content, embeds, keyId, sign, sealPqPublicKey);
         message.EncryptionVersion = MessageEncryption.ServerSealed;
         message.KeyGeneration = generation.Generation;
         message.Content = string.Empty;
@@ -391,7 +393,8 @@ public class E2eeMessageService
                     var author = await _identity.GetStateAsync(record.AuthorUserId);
                     var device = author?.GetDeviceAt(header.AuthorDeviceId, record.TimeSent);
                     if (device is null ||
-                        !MessageEnvelope.VerifySignature(record.Header, record.BodyHash, record.Signature, device.SignPublicKey))
+                        !MessageEnvelope.VerifySignature(record.Header, record.BodyHash, record.Signature,
+                            device.SignPublicKey, device.PqSignPublicKey))
                         return ReportEvidenceVerification.Unverified;
 
                     return ReportEvidenceVerification.AuthorSigned;

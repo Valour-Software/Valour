@@ -52,3 +52,29 @@ test('missing keys and tampered envelopes give no text', async () => {
 test('a payload without an envelope keeps the server body', async () => {
     assert.equal(await preview.textForPayload({ channelId: vector.channelId, message: 'Encrypted message' }), null);
 });
+
+test('compact VNP1 previews keep the encrypted body and reject trailing bytes', async () => {
+    const original = Buffer.from(vector.messages[0].envelope, 'base64');
+    const compact = Buffer.concat([Buffer.from('VNP1'), original.subarray(4, -64)]);
+    const read = bytes => preview.decryptPreview(vector.keySet, vector.planetId, vector.channelId,
+        bytes.toString('base64'));
+    assert.equal(preview.describe(await read(compact)), vector.messages[0].text);
+    assert.equal(await read(Buffer.concat([compact, Buffer.of(0)])), null);
+    compact[compact.length - 1] ^= 1;
+    assert.equal(await read(compact), null);
+});
+
+test('VME2 post-quantum hybrid-signed envelopes decrypt to the same notification text', async () => {
+    const vme1 = Buffer.from(vector.messages[0].envelope, 'base64');
+    // VME1 layout: "VME1" (4) || headerLen (4) || header || bodyLen (4) || body || sig (64)
+    const bodyAndHeader = vme1.subarray(4, vme1.length - 64);
+    const pqSigLen = 4 + 64 + 3309; // VSG2 hybrid signature length
+    const sigLenBuf = Buffer.alloc(4);
+    sigLenBuf.writeInt32BE(pqSigLen, 0);
+    const fakeHybridSig = Buffer.concat([Buffer.from('VSG2', 'ascii'), Buffer.alloc(pqSigLen - 4, 0xAB)]);
+    const vme2 = Buffer.concat([Buffer.from('VME2', 'ascii'), bodyAndHeader, sigLenBuf, fakeHybridSig]);
+
+    const decrypted = await preview.decryptPreview(vector.keySet, vector.planetId, vector.channelId,
+        vme2.toString('base64'));
+    assert.equal(preview.describe(decrypted), vector.messages[0].text);
+});

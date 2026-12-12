@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.DataProtection;
+using Valour.Config.Configs;
 using Valour.Sdk.E2ee;
 
 namespace Valour.Server.Services;
 
 /// <summary>
-/// Manages the Ed25519 key this server uses to attest to messages it seals to
+/// Manages the signing key this server uses to attest to messages it seals to
 /// channel keys: webhook messages, system messages, and history written before
 /// a channel was encrypted. Clients verify the attestation when they open such
 /// a message, and the server verifies it again when the message is reported.
@@ -21,7 +22,8 @@ public class E2eeServerKeyService
     private static readonly TimeSpan PublicKeyRefresh = TimeSpan.FromMinutes(1);
 
     private static readonly SemaphoreSlim CreateLock = new(1, 1);
-    private static (string KeyId, byte[] Seed)? _activeKey;
+    private sealed record SigningKey(string KeyId, byte[] Seed, byte[] PqSeed);
+    private static volatile SigningKey _activeKey;
     private static volatile PublicKeyList _publicKeys;
 
     private sealed record PublicKeyList(Dictionary<string, byte[]> Keys, DateTime LoadedAt);
@@ -56,7 +58,8 @@ public class E2eeServerKeyService
         var known = await _db.E2eeServerKeys.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => x.Id).ToListAsync();
         foreach (var (id, publicKey) in keys)
         {
-            if (known.Contains(id) || string.IsNullOrEmpty(id) || id.Length > 64 || publicKey?.Length != E2eeCrypto.KeySize)
+            if (known.Contains(id) || string.IsNullOrEmpty(id) || id.Length > 64 ||
+                !E2eeCrypto.IsValidServerPublicKey(publicKey))
                 continue;
 
             _db.E2eeServerKeys.Add(new Valour.Database.E2eeServerKey
@@ -78,7 +81,7 @@ public class E2eeServerKeyService
     public async Task<(string KeyId, Func<byte[], byte[]> Sign)> GetSignerAsync()
     {
         var key = await GetActiveKeyAsync();
-        return (key.KeyId, data => E2eeCrypto.Sign(key.Seed, data));
+        return (key.KeyId, data => E2eeCrypto.Sign(key.Seed, key.PqSeed, data));
     }
 
     public async Task<Dictionary<string, byte[]>> GetPublicKeysAsync()
@@ -109,27 +112,35 @@ public class E2eeServerKeyService
         return keys.GetValueOrDefault(keyId ?? string.Empty);
     }
 
-    private async Task<(string KeyId, byte[] Seed)> GetActiveKeyAsync()
+    private async Task<SigningKey> GetActiveKeyAsync()
     {
-        if (_activeKey is not null)
-            return _activeKey.Value;
+        var pqEnabled = E2eeConfig.Current?.PostQuantumEnabled ?? false;
+        if (_activeKey is { } cached && (cached.PqSeed is not null) == pqEnabled)
+            return cached;
 
         await CreateLock.WaitAsync();
         try
         {
-            if (_activeKey is not null)
-                return _activeKey.Value;
+            if (_activeKey is { } rechecked && (rechecked.PqSeed is not null) == pqEnabled)
+                return rechecked;
 
-            var existing = await _db.E2eeServerKeys.AsNoTracking()
+            var activeKeys = await _db.E2eeServerKeys.AsNoTracking()
                 .Where(x => x.Active && x.PrivateKeyProtected != null)
                 .OrderByDescending(x => x.CreatedAt)
-                .FirstOrDefaultAsync();
+                .ToListAsync();
 
-            if (existing is not null)
+            foreach (var existing in activeKeys)
             {
-                var seed = Convert.FromBase64String(_protector.Unprotect(existing.PrivateKeyProtected));
-                _activeKey = (existing.Id, seed);
-                return _activeKey.Value;
+                var raw = Convert.FromBase64String(_protector.Unprotect(existing.PrivateKeyProtected));
+                if (pqEnabled && raw.Length == E2eeCrypto.KeySize + E2eeCrypto.MlDsa65SeedSize)
+                {
+                    return _activeKey = new SigningKey(existing.Id, raw[..E2eeCrypto.KeySize], raw[E2eeCrypto.KeySize..]);
+                }
+
+                if (!pqEnabled && raw.Length == E2eeCrypto.KeySize)
+                {
+                    return _activeKey = new SigningKey(existing.Id, raw, null);
+                }
             }
 
             // Two instances sharing a database that start signing at the same
@@ -138,21 +149,36 @@ public class E2eeServerKeyService
             // That is harmless: every attestation names the key that signed
             // it, both public keys are published, and an instance that starts
             // later uses the newest one.
-            var (newSeed, publicKey) = E2eeCrypto.GenerateEd25519();
+            var (newSeed, edPublicKey) = E2eeCrypto.GenerateEd25519();
+            byte[] newPqSeed = null;
+            byte[] publicKey;
+            byte[] storedSeed;
+            if (pqEnabled)
+            {
+                var (pqSeed, pqPublicKey) = E2eeCrypto.GenerateMlDsa65();
+                newPqSeed = pqSeed;
+                publicKey = E2eeCrypto.EncodeServerPublicKey(edPublicKey, pqPublicKey);
+                storedSeed = E2eeCrypto.Concat(newSeed, pqSeed);
+            }
+            else
+            {
+                publicKey = edPublicKey;
+                storedSeed = newSeed;
+            }
+
             var keyId = "srv-" + Base64Url.Encode(E2eeCrypto.Sha256(publicKey).AsSpan(0, 12));
             _db.E2eeServerKeys.Add(new Valour.Database.E2eeServerKey
             {
                 Id = keyId,
                 PublicKey = publicKey,
-                PrivateKeyProtected = _protector.Protect(Convert.ToBase64String(newSeed)),
+                PrivateKeyProtected = _protector.Protect(Convert.ToBase64String(storedSeed)),
                 Active = true,
                 CreatedAt = DateTime.UtcNow
             });
             await _db.SaveChangesAsync();
 
-            _activeKey = (keyId, newSeed);
             _publicKeys = null;
-            return _activeKey.Value;
+            return _activeKey = new SigningKey(keyId, newSeed, newPqSeed);
         }
         finally
         {

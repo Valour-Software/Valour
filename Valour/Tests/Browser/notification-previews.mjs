@@ -182,14 +182,23 @@ try {
         channelId: dmId,
     };
 
-    const shown = await push({ ...basePayload, envelope: message.envelope });
+    // Mirror the server's push-only record for hybrid messages.
+    const bytes = Buffer.from(message.envelope, 'base64');
+    let envelope = message.envelope;
+    if (bytes.toString('ascii', 0, 4) === 'VME2') {
+        const bodyOffset = 8 + bytes.readUInt32BE(4);
+        const end = bodyOffset + 4 + bytes.readUInt32BE(bodyOffset);
+        envelope = Buffer.concat([Buffer.from('VNP1'), bytes.subarray(4, end)]).toString('base64');
+    }
+    assert.ok(Buffer.byteLength(JSON.stringify({ ...basePayload, envelope })) <= 3584);
+    const shown = await push({ ...basePayload, envelope });
     assert.equal(shown.title, `${alice.name} DMed you.`);
     assert.equal(shown.body, 'lunch at noon? (spoiler)');
     record('A push with the envelope shows the decrypted text, with the spoiler hidden');
 
     const withoutEnvelope = await push({ ...basePayload, sourceId: '1' });
     assert.equal(withoutEnvelope.body, 'Encrypted message');
-    const otherChannel = await push({ ...basePayload, sourceId: '2', channelId: '5', envelope: message.envelope });
+    const otherChannel = await push({ ...basePayload, sourceId: '2', channelId: '5', envelope });
     assert.equal(otherChannel.body, 'Encrypted message');
     record('A push the device cannot decrypt keeps the body the server sent');
 

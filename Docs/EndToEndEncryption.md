@@ -66,12 +66,12 @@ itself (see [Notification text](#notification-text)).
 
 | Purpose | Algorithm |
 | --- | --- |
-| Signatures | Ed25519 |
-| Key agreement | X25519 |
+| Signatures | Ed25519, with ML-DSA-65 for hybrid signing keys |
+| Key agreement | X25519, with ML-KEM-768 for hybrid recipients |
 | Authenticated encryption | ChaCha20-Poly1305 |
 | Key derivation | HKDF-SHA256 with a purpose string such as `valour-e2ee/message/v1` |
 | Commitments and search terms | HMAC-SHA256 |
-| Sealed boxes | Ephemeral X25519 plus ChaCha20-Poly1305, bound to a context string |
+| Sealed boxes | ChaCha20-Poly1305 with a key derived from the shared secrets and a context string |
 
 Every signed or hashed structure uses the canonical big-endian encoding in
 [`E2eeEncoding.cs`](../Valour/Sdk/E2ee/E2eeEncoding.cs), starting with a
@@ -79,12 +79,52 @@ four-byte format tag such as `VMH1`. A context string names the purpose,
 channel, generation, and recipient of every sealed box, so a box cannot be
 replayed in another place.
 
+## Post-quantum rollout
+
+Client protocol 2 reads classical and hybrid records. With
+`E2ee:PostQuantumEnabled` off (the default), the instance advertises
+protocol 1 as its minimum and creates classical keys. With the setting on,
+the minimum is 2 and the manifest advertises `postQuantumE2ee` support.
+SDK hosts should fetch the manifest before signing in. The device-link migration
+adds two nullable public keys to pending sessions.
+
+Deploy the migration and readers across the hub and community nodes before
+enabling writes. Wait for protocol 2 clients to be available on every
+supported platform. Enable the setting consistently across nodes. A client
+that only reads protocol 1 cannot read a hybrid key log or message. Turning
+off the setting lowers the advertised minimum without converting stored
+history, signatures or keys. Keep the setting enabled and use protocol 2
+readers once hybrid records exist. The [local regression guide](../Valour/Tests/Browser/README.md#isolated-c-regression)
+covers testing both modes before deployment.
+
+A hybrid device signs with both Ed25519 and ML-DSA-65. Verification requires
+both signatures. A hybrid sealed box (`VSB2`) combines the X25519 and
+ML-KEM-768 shared secrets with HKDF. The recipient keys, ephemeral public
+key and encapsulation ciphertext contribute to the salt. The recipient's
+public keys determine the format of each box independently.
+
+An existing account rotates its user key when a ready device sees the
+capability. The rotation wraps the old generation for history. Existing
+devices keep their signing keys, and existing recovery codes still work.
+While a classical recipient remains, a classical box also protects a copy
+of the new user key. To finish moving an account, link a hybrid device,
+remove the remaining classical devices and replace the classical recovery
+code. Save the new code. A fresh generation is necessary after the last
+classical recipient leaves. Revocation rotates the key directly, and
+replacing the final classical recovery code schedules a rotation.
+
+`UserKeyState.HasOnlyHybridKeyBoxes` describes distribution of the current
+user key according to the verified log. It says nothing about earlier user
+keys, existing channel secrets, or other members' devices. Channel keys
+keep their original format until a new generation is created.
+
 ## Identity
 
 ### Devices and the user key
 
-Each device creates its own Ed25519 signing key and X25519 encryption key. The
-private keys never leave the device. A device ID is derived from the signing
+Each device creates its own signing and encryption keys. Hybrid devices
+also create ML-DSA-65 and ML-KEM-768 keys. The private keys never leave the
+device. A device ID is derived from the signing
 key, so the server cannot attach a known ID to a different key.
 
 All of a user's devices share a **user key**. Channel keys are sealed to the
@@ -148,8 +188,9 @@ store for a pin another tab saved.
 ### Setup and the recovery code
 
 An account gets its keys automatically at its first login on any app or SDK
-client. The first device creates the key log and a recovery code: 20 random
-bytes shown as eight groups of four Crockford base32 characters. The code
+client. The first device creates the key log and a recovery code. Classical
+codes encode 20 random bytes in eight groups of four Crockford base32
+characters. Hybrid codes encode 30 bytes in twelve groups. The code
 derives a signing and encryption key that the key log lists as the recovery key,
 and the user key is sealed to it. Valour does not store the code.
 
@@ -658,8 +699,8 @@ A message with `EncryptionVersion` 1 carries an **envelope**:
   franking key, a digest of each attached file (see
   [Attachments and link previews](#attachments-and-link-previews)), and any
   [extensions](#payload-extensions).
-- An Ed25519 signature by the author's device over the header and a hash of the
-  body.
+- A device signature over the header and a hash of the body. Classical
+  signatures use `VME1` envelopes and hybrid signatures use `VME2`.
 
 The server checks the header against the channel and author, requires the
 newest generation, verifies the signature against the author's key log, and
@@ -836,8 +877,11 @@ registers again, which it does on the next launch.
 | Android | Secure storage key `valour-notification-keys` | The FCM message handler |
 
 **The push payload.** For a message its sender encrypted, the server adds
-`channelId`, `planetId`, and `envelope` (base64) to the payload. The envelope
-is left out when the payload would pass 3,584 bytes, since Web Push and FCM
+`channelId`, `planetId`, and `envelope` (base64) to the payload. Classical
+messages carry the original envelope. For hybrid messages the server sends
+a preview record (`VNP1`) containing the original header and ciphertext.
+Only preview readers accept this record. The full signed message stays in
+the chat. The envelope is left out when the payload would pass 3,584 bytes, since Web Push and FCM
 accept about 4 KB. Messages the server sealed are left out too, because they
 need a different key. The body stays "Encrypted message" either way.
 
@@ -889,7 +933,7 @@ such as a notification can copy the text. `Legacy` messages are sealed later by
 the maintenance worker (see [Plain-text history](#plain-text-history)).
 
 The server signs an attestation over a salted hash of the text with its own
-Ed25519 key, published at `api/e2ee/server-keys`. It keeps the attestation and
+classical or hybrid signing key, published at `api/e2ee/server-keys`. It keeps the attestation and
 discards the salt and text. The header binds the planet and channel and a random
 nonce, but not the message ID, because messages receive new IDs when a planet
 moves between nodes. A sealed message holds up to five embeds, and its
@@ -1243,8 +1287,8 @@ The removal therefore records a **cutoff** for each membership log the account
 belongs to: the newest entry the removed device may have signed there
 (`AccessLogCutoff` in [`UserKeyLog.cs`](../Valour/Sdk/E2ee/UserKeyLog.cs)). The
 `RevokeDevice` entry carries the cutoffs and is signed by one of the account's
-remaining devices. It is the only key log entry written with the newer `VKL2`
-magic, so other entries stay readable by apps from before cutoffs existed. The
+remaining devices. Classical removals use `VKL2`. Hybrid entries use `VKL3`,
+including removals with the same cutoff encoding. The
 account's key log is pinned by everyone who checks it, so the server cannot
 take a removal back from a device that has seen it.
 

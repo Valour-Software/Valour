@@ -75,8 +75,10 @@ public class NotificationPreviewTests
 
         // The last bytes are the signature, which previews do not check, so
         // the byte changed is inside the encrypted body.
+        var decoded = MessageEnvelope.Decode(envelope);
+        var bodyOffset = 4 + 4 + decoded.Header.Length + 4;
         var tampered = (byte[])envelope.Clone();
-        tampered[^80] ^= 1;
+        tampered[bodyOffset] ^= 1;
 
         Assert.Null(NotificationPreviewDecryptor.TryDecrypt(keys, PlanetId, ChannelId, tampered));
         Assert.Null(NotificationPreviewDecryptor.TryDecrypt(keys, PlanetId, ChannelId, envelope[..40]));

@@ -6,6 +6,9 @@ namespace Valour.Sdk.E2ee;
 /// </summary>
 public static class E2eeLimits
 {
+    /// <summary>Maximum size after sealing device-link pins to the new device.</summary>
+    public const int MaxLinkPinsBytes = 2 * 1024 * 1024;
+
     /// <summary>
     /// How many of a channel's newest search key generations a search covers.
     /// The server lists at most this many with a channel's keys.

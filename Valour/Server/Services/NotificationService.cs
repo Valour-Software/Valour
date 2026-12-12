@@ -1,5 +1,6 @@
 ﻿#nullable enable annotations
 
+using Valour.Sdk.E2ee;
 using Valour.Server.Database;
 using Valour.Server.Workers;
 using Valour.Shared;
@@ -23,8 +24,22 @@ public class NotificationService
     /// envelope of a message its sender encrypted. Messages the server sealed
     /// need a different key and are left out.
     /// </summary>
-    public static byte[]? PreviewEnvelopeOf(int encryptionVersion, byte[]? envelope) =>
-        encryptionVersion == Valour.Sdk.E2ee.MessageEncryption.EndToEnd && envelope is { Length: > 0 } ? envelope : null;
+    public static byte[]? PreviewEnvelopeOf(int encryptionVersion, byte[]? envelope)
+    {
+        if (encryptionVersion != MessageEncryption.EndToEnd || envelope is not { Length: > 0 })
+            return null;
+        if (!envelope.AsSpan().StartsWith("VME2"u8))
+            return envelope;
+
+        try
+        {
+            return NotificationPreviewDecryptor.EncodePreview(MessageEnvelope.Decode(envelope));
+        }
+        catch (E2eeFormatException)
+        {
+            return null;
+        }
+    }
 
     private static byte[]? PreviewEnvelopeOf(ISharedMessage message) =>
         PreviewEnvelopeOf(message.EncryptionVersion, message.Envelope);

@@ -268,10 +268,12 @@ public class E2eeMaintenanceService
             byte[] envelope;
             try
             {
+                var sealPqPublicKey = ChannelKeyGenerationRecord.Decode(generation.Body).SealPqPublicKey;
                 envelope = ServerSealing.Seal(generation.SealPublicKey, channel.Id, channel.PlanetId ?? 0,
                     generation.Generation, ServerSealedKind.Legacy, message.AuthorUserId,
                     new DateTimeOffset(DateTime.SpecifyKind(message.TimeSent, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
-                    message.Content ?? string.Empty, embeds is { Count: > 0 } ? embeds : null, keyId, sign);
+                    message.Content ?? string.Empty, embeds is { Count: > 0 } ? embeds : null, keyId, sign,
+                    sealPqPublicKey);
             }
             catch (Exception e) when (e is E2eeFormatException or ArgumentException)
             {

@@ -20,6 +20,8 @@ public class E2eeDeviceLinkSession
     public string DeviceId { get; set; }
     public byte[] DeviceSignPublicKey { get; set; }
     public byte[] DeviceEncryptPublicKey { get; set; }
+    public byte[] DevicePqSignPublicKey { get; set; }
+    public byte[] DevicePqEncryptPublicKey { get; set; }
     public string DeviceName { get; set; }
     public byte[] DeviceJoinProof { get; set; }
 
@@ -55,6 +57,8 @@ public class E2eeDeviceLinkSession
             e.Property(x => x.DeviceId).HasColumnName("device_id").HasMaxLength(64);
             e.Property(x => x.DeviceSignPublicKey).HasColumnName("device_sign_public_key");
             e.Property(x => x.DeviceEncryptPublicKey).HasColumnName("device_encrypt_public_key");
+            e.Property(x => x.DevicePqSignPublicKey).HasColumnName("device_pq_sign_public_key");
+            e.Property(x => x.DevicePqEncryptPublicKey).HasColumnName("device_pq_encrypt_public_key");
             e.Property(x => x.DeviceName).HasColumnName("device_name").HasMaxLength(64);
             e.Property(x => x.DeviceJoinProof).HasColumnName("device_join_proof");
             e.Property(x => x.JoinMac).HasColumnName("join_mac");

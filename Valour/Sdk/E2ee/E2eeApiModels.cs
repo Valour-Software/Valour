@@ -52,6 +52,8 @@ public sealed class DeviceDescriptorDto
     public string DeviceId { get; set; }
     public byte[] SignPublicKey { get; set; }
     public byte[] EncryptPublicKey { get; set; }
+    public byte[] PqSignPublicKey { get; set; }
+    public byte[] PqEncryptPublicKey { get; set; }
     public string Name { get; set; }
     public byte[] JoinProof { get; set; }
 
@@ -60,13 +62,15 @@ public sealed class DeviceDescriptorDto
         DeviceId = descriptor.Keys.DeviceId,
         SignPublicKey = descriptor.Keys.SignPublicKey,
         EncryptPublicKey = descriptor.Keys.EncryptPublicKey,
+        PqSignPublicKey = descriptor.Keys.PqSignPublicKey,
+        PqEncryptPublicKey = descriptor.Keys.PqEncryptPublicKey,
         Name = descriptor.Name,
         JoinProof = descriptor.JoinProof
     };
 
     public DeviceDescriptor ToDescriptor() => new()
     {
-        Keys = new DevicePublicKeys(DeviceId, SignPublicKey, EncryptPublicKey),
+        Keys = new DevicePublicKeys(DeviceId, SignPublicKey, EncryptPublicKey, PqSignPublicKey, PqEncryptPublicKey),
         Name = Name,
         JoinProof = JoinProof
     };

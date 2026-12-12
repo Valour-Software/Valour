@@ -191,7 +191,7 @@ public class E2eeAccessLogService
             return TaskResult<AccessLogState>.FromFailure("Include the access log entry.");
         if (entry.Scope != scope || entry.ScopeId != scopeId)
             return TaskResult<AccessLogState>.FromFailure("The entry belongs to a different log.");
-        if (entry.Body.Length > MaxStateEntrySize || entry.Signature.Length > 1024)
+        if (entry.Body.Length > MaxStateEntrySize || entry.Signature.Length > E2eeCrypto.HybridSignatureSize)
             return TaskResult<AccessLogState>.FromFailure("Access log entry is too large.");
 
         AccessLogRecord record;

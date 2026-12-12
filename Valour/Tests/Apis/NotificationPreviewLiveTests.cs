@@ -76,13 +76,23 @@ public class NotificationPreviewLiveTests
         Assert.Equal(bob.Me.Id.ToString(), keys.UserId);
 
         // A later message arrives while the app is closed. Its push carries
-        // the envelope the server stored, which the kept key decrypts.
+        // the encrypted header and body, which the kept key decrypts.
         var later = await EncryptedChat.SendAsync(alice, dm, "lunch at **noon**? ||surprise||");
         Assert.True(later.Success, later.Message);
         var stored = await EncryptedChat.WaitForStoredAsync(_fixture, later.Data.Id);
         var envelope = Valour.Server.Services.NotificationService.PreviewEnvelopeOf(stored.EncryptionVersion,
             stored.Envelope);
         Assert.NotNull(envelope);
+        if (alice.E2eeService.PostQuantumWriteEnabled)
+        {
+            Assert.True(stored.Envelope.AsSpan().StartsWith("VME2"u8));
+            Assert.True(envelope.AsSpan().StartsWith("VNP1"u8));
+            Assert.Throws<E2eeFormatException>(() => MessageEnvelope.Decode(envelope));
+        }
+        else
+        {
+            Assert.Equal(stored.Envelope, envelope);
+        }
 
         var payload = Valour.Server.Services.PushNotificationService.GetPayload(new Valour.Server.Models.NotificationContent
         {

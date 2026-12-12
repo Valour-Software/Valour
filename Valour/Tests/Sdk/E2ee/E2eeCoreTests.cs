@@ -71,14 +71,26 @@ public class E2eeCryptoTests
         var key = RecoveryKey.Generate();
         var code = key.ToCode();
 
-        Assert.Matches("^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$", code);
+        Assert.True(key.HasPostQuantum);
+        Assert.Matches("^([0-9A-Z]{4}-){11}[0-9A-Z]{4}$", code);
         Assert.True(RecoveryKey.TryParse(code.ToLowerInvariant().Replace("-", " "), out var parsed));
         Assert.Equal(key.Secret, parsed.Secret);
         Assert.Equal(key.RecoveryId, parsed.RecoveryId);
+        Assert.Equal(key.PqSignPublicKey, parsed.PqSignPublicKey);
+        Assert.Equal(key.PqEncryptPublicKey, parsed.PqEncryptPublicKey);
 
         var confusable = code.Replace('0', 'O').Replace('1', 'l');
         Assert.True(RecoveryKey.TryParse(confusable, out var fromConfusable));
         Assert.Equal(key.Secret, fromConfusable.Secret);
+
+        // Legacy v1 (8-group) recovery codes still parse cleanly.
+        var legacy = RecoveryKey.GenerateClassical();
+        var legacyCode = legacy.ToCode();
+        Assert.False(legacy.HasPostQuantum);
+        Assert.Matches("^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$", legacyCode);
+        Assert.True(RecoveryKey.TryParse(legacyCode, out var parsedLegacy));
+        Assert.Equal(legacy.Secret, parsedLegacy.Secret);
+        Assert.Equal(legacy.RecoveryId, parsedLegacy.RecoveryId);
 
         Assert.False(RecoveryKey.TryParse(code[..^1], out _));
         Assert.False(RecoveryKey.TryParse(code[..^1] + "!", out _));

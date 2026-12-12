@@ -55,6 +55,58 @@ public class E2eeLiveTests
     }
 
     [Fact]
+    public async Task AccountUpgrade_PreservesHistoryAndRekeysAfterLastLegacyRecipient()
+    {
+        var details = await _fixture.RegisterUser();
+        var laptop = await LoginAsync(details, new MemoryE2eeKeyStore(), autoSetUp: false);
+        var enabled = Valour.Config.Configs.E2eeConfig.Current.PostQuantumEnabled;
+        Assert.Equal(enabled, laptop.E2eeService.PostQuantumWriteEnabled);
+        Assert.Equal(enabled ? InstanceManifest.PostQuantumProtocol : InstanceManifest.OldestSupportedClientProtocol,
+            laptop.InstanceManifest.MinimumClientProtocol);
+
+        // Simulate an account enrolled before hybrid writing was advertised.
+        laptop.InstanceManifest.Capabilities.PostQuantumE2ee = false;
+        var code = await laptop.E2eeService.SetUpAsync();
+        Assert.True(code.Success, code.Message);
+        var original = laptop.E2eeService.CurrentUserKey.Serialize();
+        var oldId = laptop.E2eeService.Device.DeviceId;
+        Assert.False((await laptop.E2eeService.UpgradeUserKeyToPostQuantumAsync()).Success);
+        Assert.NotNull(await laptop.FetchInstanceManifestAsync());
+        var upgrade = await laptop.E2eeService.UpgradeUserKeyToPostQuantumAsync();
+        if (!enabled)
+        {
+            Assert.False(upgrade.Success);
+            Assert.Equal(original, laptop.E2eeService.CurrentUserKey.Serialize());
+            return;
+        }
+
+        Assert.True(upgrade.Success, upgrade.Message);
+        Assert.True(laptop.E2eeService.CurrentUserKey.HasPostQuantum);
+        Assert.False(laptop.E2eeService.MyKeyState.HasOnlyHybridKeyBoxes);
+        var phone = await LoginAsync(details, new MemoryE2eeKeyStore(), autoSetUp: false);
+        var service = phone.E2eeService;
+        var restored = await service.RestoreWithRecoveryCodeAsync(code.Data);
+        Assert.True(restored.Success, restored.Message);
+        Assert.True(service.Device.HasPostQuantum);
+        var remove = await service.RevokeDeviceAsync(oldId);
+        Assert.True(remove.Success, remove.Message);
+        Assert.False(service.MyKeyState.HasOnlyHybridKeyBoxes);
+
+        var replacement = await service.CreateNewRecoveryCodeAsync();
+        Assert.True(replacement.Success, replacement.Message);
+        // A simultaneous explicit upgrade waits for the automatic rotation.
+        var finish = await service.UpgradeUserKeyToPostQuantumAsync();
+        Assert.True(finish.Success, finish.Message);
+        Assert.True(service.MyKeyState.HasOnlyHybridKeyBoxes);
+        Assert.Equal(4, service.CurrentUserKey.Generation);
+
+        var fresh = await LoginAsync(details, new MemoryE2eeKeyStore(), autoSetUp: false);
+        var recover = await fresh.E2eeService.RestoreWithRecoveryCodeAsync(replacement.Data);
+        Assert.True(recover.Success, recover.Message);
+        Assert.Equal(original, (await fresh.E2eeService.GetUserKeyAsync(1)).Serialize());
+    }
+
+    [Fact]
     public async Task DirectMessages_AreEncryptedAndReadableOnlyByMembers()
     {
         var (alice, _) = await CreateUserAsync();
@@ -391,7 +443,7 @@ public class E2eeLiveTests
             UserId = desktop.Me.Id,
             Generation = userKey.Generation,
             RecipientId = descriptor.Keys.DeviceId,
-            Box = userKey.SealTo(desktop.Me.Id, descriptor.Keys.DeviceId, descriptor.Keys.EncryptPublicKey)
+            Box = userKey.SealTo(desktop.Me.Id, descriptor.Keys)
         };
         var wrongSecret = E2eeCrypto.RandomBytes(DeviceLinkCode.NewDeviceSecretLength);
         var forged = await desktop.PrimaryNode.PostAsyncWithResponse<DeviceLinkSessionDto>(
@@ -1636,7 +1688,8 @@ public class E2eeLiveTests
         {
             var (entry, _) = ChannelKeyGenerationBuilder.Create(ChannelKeySecret.Generate(dm.Id, latest + 1), 0,
                 alice.Me.Id, alice.E2eeService.Device, ChannelKeyRotationReason.Manual, previous.IndexGeneration,
-                null, timestampMs, ChannelKeyTerms.Ungoverned(ChannelKeyPolicy.Direct, true));
+                null, timestampMs, ChannelKeyTerms.Ungoverned(ChannelKeyPolicy.Direct, true),
+                alice.E2eeService.PostQuantumWriteEnabled);
             return keys.CreateGenerationAsync(serverChannel, alice.Me.Id,
                 new CreateChannelKeyGenerationRequest { Entry = entry });
         }

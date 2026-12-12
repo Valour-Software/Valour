@@ -359,13 +359,13 @@ public partial class E2eeService
             if (box.Data is null)
                 return Activation.NotActive;
 
-            key = UserKeyPair.OpenBox(_client.Me.Id, current, Device.DeviceId, Device.EncryptPrivateKey, box.Data.Box);
-            if (!key.EncryptPublicKey.AsSpan().SequenceEqual(MyKeyState.UserKey.EncryptPublicKey))
+            key = UserKeyPair.OpenBox(_client.Me.Id, current, Device, box.Data.Box);
+            if (!MatchesUserKey(key, MyKeyState.UserKey))
                 throw new E2eeVerificationException("The user key does not match the key log.");
             await StoreUserKeyAsync(key);
         }
 
-        if (!key.EncryptPublicKey.AsSpan().SequenceEqual(MyKeyState.UserKey.EncryptPublicKey))
+        if (!MatchesUserKey(key, MyKeyState.UserKey))
             throw new E2eeVerificationException("The user key does not match the key log.");
 
         _userKeys[key.Generation] = key;
@@ -762,18 +762,23 @@ public partial class E2eeService
     private async Task<(TaskResult<UserKeyState> Result, bool Uncertain)> AppendOwnLogAsync(UserKeyLogEntry entry,
         List<UserKeyBoxDto> boxes)
     {
+        var session = _session.Token;
         var result = await HubNode.PostAsyncWithResponse<UserKeyLogEntry>("api/e2ee/users/me/log",
             new AppendKeyLogRequest { Entry = entry, Boxes = boxes });
         if (!result.Success)
             return (TaskResult<UserKeyState>.FromFailure(result.Message), IsTransientFailure(result.Code));
 
+        if (session.IsCancellationRequested)
+            return (TaskResult<UserKeyState>.FromFailure("The account changed while saving keys."), true);
         var log = await FetchOwnLogAsync();
-        if (log is null)
+        if (session.IsCancellationRequested || log is null)
             return (TaskResult<UserKeyState>.FromFailure(
                 "Your keys were saved, but they could not be loaded again. Valour tries again automatically."), true);
 
         var state = UserKeyLogVerifier.Verify(_client.Me.Id, log);
         await PinAsync(state, log);
+        if (session.IsCancellationRequested)
+            return (TaskResult<UserKeyState>.FromFailure("The account changed while saving keys."), true);
         MyKeyState = state;
         return (TaskResult<UserKeyState>.FromData(state), false);
     }
@@ -792,14 +797,14 @@ public partial class E2eeService
             if (Status != E2eeStatus.NotSetUp)
                 return TaskResult<string>.FromFailure("Encryption is already set up for this account.");
 
-            var device = DeviceKeyPair.Generate();
-            var userKey = UserKeyPair.Generate(1);
-            var recovery = RecoveryKey.Generate();
+            var device = GenerateDeviceKey();
+            var userKey = GenerateUserKey(1);
+            var recovery = GenerateRecoveryKey();
             var entry = UserKeyLogBuilder.Genesis(_client.Me.Id, device, DeviceName, userKey, recovery, NowMs());
             var boxes = new List<UserKeyBoxDto>
             {
-                UserKeyBox(userKey, device.DeviceId, device.EncryptPublicKey),
-                UserKeyBox(userKey, recovery.RecoveryId, recovery.EncryptPublicKey)
+                UserKeyBox(userKey, device.PublicKeys),
+                UserKeyBox(userKey, recovery.PublicKeys)
             };
 
             var saved = await TrySavePendingAsync(device, recovery);
@@ -884,13 +889,21 @@ public partial class E2eeService
         RecoveryCodeChanged?.Invoke();
     }
 
-    private UserKeyBoxDto UserKeyBox(UserKeyPair key, string recipientId, byte[] recipientEncryptPublicKey) => new()
+    private UserKeyBoxDto UserKeyBox(UserKeyPair key, DevicePublicKeys recipient) => new()
     {
         UserId = _client.Me.Id,
         Generation = key.Generation,
-        RecipientId = recipientId,
-        Box = key.SealTo(_client.Me.Id, recipientId, recipientEncryptPublicKey)
+        RecipientId = recipient.DeviceId,
+        Box = key.SealTo(_client.Me.Id, recipient)
     };
+
+    private static bool MatchesUserKey(UserKeyPair key, UserPublicKey expected) =>
+        key.EncryptPublicKey.AsSpan().SequenceEqual(expected.EncryptPublicKey) &&
+        key.SignPublicKey.AsSpan().SequenceEqual(expected.SignPublicKey) &&
+        (!expected.HasPostQuantum ||
+         (key.HasPostQuantum &&
+          key.PqEncryptPublicKey.AsSpan().SequenceEqual(expected.PqEncryptPublicKey) &&
+          key.PqSignPublicKey.AsSpan().SequenceEqual(expected.PqSignPublicKey)));
 
     // Linking a new device (this device is new)
 
@@ -914,7 +927,7 @@ public partial class E2eeService
         if (Status != E2eeStatus.NeedsVerification)
             return TaskResult<DeviceLinkStart>.FromFailure("This device does not need to be linked.");
 
-        var device = DeviceKeyPair.Generate();
+        var device = GenerateDeviceKey();
         var secret = E2eeCrypto.RandomBytes(DeviceLinkCode.NewDeviceSecretLength);
         var descriptor = UserKeyLogBuilder.Describe(_client.Me.Id, device, DeviceName);
         var result = await HubNode.PostAsyncWithResponse<DeviceLinkSessionDto>("api/e2ee/link-sessions",
@@ -973,7 +986,7 @@ public partial class E2eeService
                 "That is not a Valour device link code. Check the code on your other device.");
         }
 
-        var device = DeviceKeyPair.Generate();
+        var device = GenerateDeviceKey();
         var descriptor = UserKeyLogBuilder.Describe(_client.Me.Id, device, DeviceName);
         var result = await HubNode.PostAsyncWithResponse<DeviceLinkSessionDto>(
             $"api/e2ee/link-sessions/{Uri.EscapeDataString(sessionId)}/join",
@@ -1092,9 +1105,8 @@ public partial class E2eeService
                 return Fail(ApprovalRejectedMessage);
             }
 
-            var userKey = UserKeyPair.OpenBox(_client.Me.Id, generation, device.DeviceId, device.EncryptPrivateKey,
-                box.Data.Box);
-            if (!userKey.EncryptPublicKey.AsSpan().SequenceEqual(atApproval.UserKey.EncryptPublicKey))
+            var userKey = UserKeyPair.OpenBox(_client.Me.Id, generation, device, box.Data.Box);
+            if (!MatchesUserKey(userKey, atApproval.UserKey))
             {
                 await EndPendingLinkAsync(device);
                 return Fail("The shared key does not match your account.");
@@ -1106,9 +1118,8 @@ public partial class E2eeService
                 var currentBox = await FetchOwnBoxAsync(device.DeviceId, state.UserKey.Generation);
                 if (!currentBox.Success)
                     return Fail(currentBox.Message);
-                current = UserKeyPair.OpenBox(_client.Me.Id, state.UserKey.Generation, device.DeviceId,
-                    device.EncryptPrivateKey, currentBox.Data.Box);
-                if (!current.EncryptPublicKey.AsSpan().SequenceEqual(state.UserKey.EncryptPublicKey))
+                current = UserKeyPair.OpenBox(_client.Me.Id, state.UserKey.Generation, device, currentBox.Data.Box);
+                if (!MatchesUserKey(current, state.UserKey))
                     return Fail("The shared key does not match your account.");
             }
 
@@ -1400,7 +1411,7 @@ public partial class E2eeService
                 return Fail("This device's keys are still loading. Try again in a moment.");
 
             var entry = UserKeyLogBuilder.AddDevice(state, Device.DeviceId, Device.Sign, descriptor, NowMs());
-            var box = UserKeyBox(userKey, descriptor.Keys.DeviceId, descriptor.Keys.EncryptPublicKey);
+            var box = UserKeyBox(userKey, descriptor.Keys);
             var pins = await ExportLinkPinsAsync(session.Id, descriptor.Keys);
             var mac = DeviceLinkVerification.ApprovalMac(secret, _client.Me.Id, session.Id, descriptor.Keys.DeviceId,
                 entry.Body, box.Generation, box.Box, pins);
@@ -1477,16 +1488,15 @@ public partial class E2eeService
             if (box.Data is null)
                 return (Fail("The recovery key could not be found on the server."), false);
 
-            var userKey = UserKeyPair.OpenBox(_client.Me.Id, state.UserKey.Generation, recovery.RecoveryId,
-                recovery.EncryptPrivateKey, box.Data.Box);
+            var userKey = UserKeyPair.OpenBox(_client.Me.Id, state.UserKey.Generation, recovery, box.Data.Box);
 
             // The server knows the recovery key's public half, so it could
             // seal a key pair of its own choosing. Only the key the log names
             // is accepted.
-            if (!userKey.EncryptPublicKey.AsSpan().SequenceEqual(state.UserKey.EncryptPublicKey))
+            if (!MatchesUserKey(userKey, state.UserKey))
                 return (Fail("The recovered key does not match your account."), false);
 
-            var device = DeviceKeyPair.Generate();
+            var device = GenerateDeviceKey();
             var saved = await TrySavePendingAsync(device, null);
             if (!saved.Success)
                 return (saved, false);
@@ -1494,7 +1504,7 @@ public partial class E2eeService
             var entry = UserKeyLogBuilder.AddDevice(state, recovery.RecoveryId, recovery.Sign,
                 UserKeyLogBuilder.Describe(_client.Me.Id, device, DeviceName), NowMs());
             var (result, uncertain) = await AppendOwnLogAsync(entry,
-                [UserKeyBox(userKey, device.DeviceId, device.EncryptPublicKey)]);
+                [UserKeyBox(userKey, device.PublicKeys)]);
             if (!result.Success)
             {
                 await AbandonPendingKeysAsync(device.DeviceId, recovery: false, uncertain);
@@ -1534,14 +1544,14 @@ public partial class E2eeService
                 return TaskResult<string>.FromFailure("Could not reach Valour. Try again.");
 
             var state = UserKeyLogVerifier.Verify(_client.Me.Id, log);
-            var recovery = RecoveryKey.Generate();
+            var recovery = GenerateRecoveryKey();
             var saved = await TrySavePendingAsync(null, recovery);
             if (!saved.Success)
                 return TaskResult<string>.FromFailure(saved.Message);
 
             var entry = UserKeyLogBuilder.SetRecovery(state, Device.DeviceId, Device.Sign, recovery, NowMs());
             var (result, uncertain) = await AppendOwnLogAsync(entry,
-                [UserKeyBox(CurrentUserKey, recovery.RecoveryId, recovery.EncryptPublicKey)]);
+                [UserKeyBox(CurrentUserKey, recovery.PublicKeys)]);
             if (!result.Success)
             {
                 // A code the server may have accepted is finished by the next
@@ -1563,6 +1573,7 @@ public partial class E2eeService
                 LogError("Could not store the new recovery code on this device", e);
             }
 
+            MaybeStartPostQuantumUpgrade();
             return TaskResult<string>.FromData(recovery.ToCode());
         }
         catch (Exception e) when (e is E2eeVerificationException or E2eeFormatException)
@@ -1619,20 +1630,20 @@ public partial class E2eeService
             if (log is null)
                 return (TaskResult<string>.FromFailure("Could not reach Valour. Try again."), true);
 
-            var device = DeviceKeyPair.Generate();
-            var recovery = RecoveryKey.Generate();
+            var device = GenerateDeviceKey();
+            var recovery = GenerateRecoveryKey();
             UserKeyLogEntry entry;
             UserKeyPair userKey;
 
             if (log.Count == 0)
             {
-                userKey = UserKeyPair.Generate(1);
+                userKey = GenerateUserKey(1);
                 entry = UserKeyLogBuilder.Genesis(_client.Me.Id, device, DeviceName, userKey, recovery, NowMs());
             }
             else
             {
                 var state = UserKeyLogVerifier.Verify(_client.Me.Id, log);
-                userKey = UserKeyPair.Generate(state.UserKeyGenerations.Keys.Max() + 1);
+                userKey = GenerateUserKey(state.UserKeyGenerations.Keys.Max() + 1);
                 entry = UserKeyLogBuilder.Reset(state, device, DeviceName, userKey, recovery, NowMs());
             }
 
@@ -1642,8 +1653,8 @@ public partial class E2eeService
 
             var (result, uncertain) = await AppendOwnLogAsync(entry,
             [
-                UserKeyBox(userKey, device.DeviceId, device.EncryptPublicKey),
-                UserKeyBox(userKey, recovery.RecoveryId, recovery.EncryptPublicKey)
+                UserKeyBox(userKey, device.PublicKeys),
+                UserKeyBox(userKey, recovery.PublicKeys)
             ]);
             if (!result.Success)
             {
@@ -1705,16 +1716,16 @@ public partial class E2eeService
                 return Fail("That device is not active.");
 
             var current = await GetUserKeyAsync(state.UserKey.Generation);
-            var next = UserKeyPair.Generate(state.UserKey.Generation + 1);
+            var next = GenerateUserKey(state.UserKey.Generation + 1, forcePostQuantum: current.HasPostQuantum);
             var entry = UserKeyLogBuilder.RevokeDevice(state, Device.DeviceId, Device.Sign, deviceId, next, current,
                 NowMs(), cutoffs);
 
             var boxes = state.ActiveDevices.Values
                 .Where(d => d.DeviceId != deviceId)
-                .Select(d => UserKeyBox(next, d.DeviceId, d.Keys.EncryptPublicKey))
+                .Select(d => UserKeyBox(next, d.Keys))
                 .ToList();
             if (state.Recovery is not null)
-                boxes.Add(UserKeyBox(next, state.Recovery.DeviceId, state.Recovery.EncryptPublicKey));
+                boxes.Add(UserKeyBox(next, state.Recovery));
 
             var (result, _) = await AppendOwnLogAsync(entry, boxes);
             if (!result.Success)
@@ -1730,6 +1741,64 @@ public partial class E2eeService
                 await StoreUserKeyAsync(next);
             }
 
+            return TaskResult.SuccessResult;
+        }
+        catch (Exception e) when (e is E2eeVerificationException or E2eeFormatException)
+        {
+            return Fail(e.Message);
+        }
+        finally
+        {
+            _identityLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Creates a hybrid user key, preserving earlier generations. Rotates
+    /// again when the last classical recipient has been replaced.
+    /// </summary>
+    public async Task<TaskResult> UpgradeUserKeyToPostQuantumAsync()
+    {
+        var session = _session.Token;
+        await _identityLock.WaitAsync();
+        try
+        {
+            if (session.IsCancellationRequested || Status != E2eeStatus.Ready || Device is null)
+                return Fail("Set up this device first.");
+            if (!PostQuantumWriteEnabled)
+                return Fail("This instance has not enabled post-quantum encryption.");
+
+            var log = await FetchOwnLogAsync();
+            if (session.IsCancellationRequested || log is not { Count: > 0 })
+                return Fail("Could not load the account key log.");
+
+            var state = UserKeyLogVerifier.Verify(_client.Me.Id, log);
+            await PinAsync(state, log);
+            if (session.IsCancellationRequested || !state.ActiveDevices.ContainsKey(Device.DeviceId))
+                return Fail("This device is no longer active.");
+            if (!state.NeedsHybridRotation)
+                return TaskResult.SuccessResult;
+
+            var current = await GetUserKeyAsync(state.UserKey.Generation);
+            if (session.IsCancellationRequested || current is null || !MatchesUserKey(current, state.UserKey))
+                return Fail("This device's keys are still loading. Try again in a moment.");
+
+            var next = UserKeyPair.Generate(state.UserKey.Generation + 1);
+            var entry = UserKeyLogBuilder.RotateUserKey(state, Device.DeviceId, Device.Sign, next, current, NowMs());
+
+            var boxes = state.ActiveDevices.Values
+                .Select(d => UserKeyBox(next, d.Keys))
+                .ToList();
+            if (state.Recovery is not null)
+                boxes.Add(UserKeyBox(next, state.Recovery));
+
+            var (result, _) = await AppendOwnLogAsync(entry, boxes);
+            if (!result.Success)
+                return Fail(result.Message);
+
+            if (session.IsCancellationRequested)
+                return Fail("The account changed during the upgrade.");
+            await StoreUserKeyAsync(next);
             return TaskResult.SuccessResult;
         }
         catch (Exception e) when (e is E2eeVerificationException or E2eeFormatException)

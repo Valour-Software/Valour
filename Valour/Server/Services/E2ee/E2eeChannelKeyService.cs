@@ -441,7 +441,7 @@ public class E2eeChannelKeyService
             return TaskResult<ChannelKeyStateDto>.FromFailure("This channel cannot be encrypted.");
         if (request?.Entry?.Body is null || request.Entry.Signature is null)
             return TaskResult<ChannelKeyStateDto>.FromFailure("Include the signed key generation.");
-        if (request.Entry.Body.Length > 4096)
+        if (request.Entry.Body.Length > 4096 || request.Entry.Signature.Length > E2eeCrypto.HybridSignatureSize)
             return TaskResult<ChannelKeyStateDto>.FromFailure("Key generation is too large.");
 
         if (channel.PlanetId is not null)
@@ -471,6 +471,8 @@ public class E2eeChannelKeyService
             return TaskResult<ChannelKeyStateDto>.FromFailure(e.Message);
         }
 
+        if (record.SealPqPublicKey is not null && E2eeConfig.Current?.PostQuantumEnabled != true)
+            return TaskResult<ChannelKeyStateDto>.FromFailure("Post-quantum key creation is disabled.");
         if (record.IsServerCreated)
             return TaskResult<ChannelKeyStateDto>.FromFailure("Only the server creates server keys.");
         if (creatorState.GetActiveSigner(record.CreatorDeviceId) is null)
@@ -851,7 +853,8 @@ public class E2eeChannelKeyService
         var (keyId, sign) = await _serverKeys.GetSignerAsync();
         var (policy, sharesHistory) = await GetPolicyAsync(channel);
         var (entry, record) = ChannelKeyGenerationBuilder.CreateByServer(secret, channel.PlanetId ?? 0, keyId, sign,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ChannelKeyTerms.Ungoverned(policy, sharesHistory));
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ChannelKeyTerms.Ungoverned(policy, sharesHistory),
+            includePostQuantum: E2eeConfig.Current?.PostQuantumEnabled ?? false);
 
         var boxes = await SealToRecentViewersAsync(channel, secret);
         var now = DateTime.UtcNow;
@@ -1299,8 +1302,6 @@ public class E2eeChannelKeyService
         {
             if (box.ChannelId != channel.Id)
                 return TaskResult<BoxValidation>.FromFailure("Key box is for a different key.");
-            if (box.Box is null || box.Box.Length > 512)
-                return TaskResult<BoxValidation>.FromFailure("Invalid key box.");
             if (!states.TryGetValue(box.UserId, out var state))
                 return TaskResult<BoxValidation>.FromFailure("A recipient has not set up encryption.");
 
@@ -1311,6 +1312,9 @@ public class E2eeChannelKeyService
                 stale.Add(box.UserId);
                 continue;
             }
+
+            if (!E2eeCrypto.IsKeyBox(box.Box, state.UserKey.HasPostQuantum, E2eeCrypto.KeySize))
+                return TaskResult<BoxValidation>.FromFailure("Invalid key box.");
 
             if (accessLog is not null && !accessLog.IsMember(box.UserId, state))
                 return TaskResult<BoxValidation>.FromFailure("A recipient has not been admitted.");
